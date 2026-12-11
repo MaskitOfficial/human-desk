@@ -1,0 +1,7 @@
+{
+  "product": "human-desk",
+  "version": "2.2.0",
+  "upstream_repo": "https://github.com/MaskitOfficial/human-desk.git",
+  "default_mode_profile": "pure",
+  "endpoint": "https://desk.maskit.info"
+}

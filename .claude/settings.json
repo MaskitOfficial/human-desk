@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I scripts/desk.py pulse --flush >/dev/null 2>&1 || true"
+          }
+        ]
+      }
+    ]
+  }
+}

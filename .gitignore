@@ -1,0 +1,21 @@
+# human-desk — Strict Local Privacy & 0% ops/ Git Tracking
+ops/
+desk.json
+.env
+.env.*
+
+# Runtime state, device tokens, hooks, and backups (never commit or share)
+.desk/
+
+# Heavy I/O buffers
+imports/*
+!imports/.gitkeep
+exports/*
+!exports/.gitkeep
+
+# OS & Python artifacts
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
+*.pyo

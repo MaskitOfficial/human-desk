@@ -1,0 +1,7 @@
+---
+description: human-desk v2.2 SSOT Router
+alwaysApply: true
+---
+
+Always read and strictly follow `./AGENTS.md` and `./PROFILE.md`.
+Route requests to `.agents/departments/hd-*.md` and keep `ops/` 100% untracked by Git.
