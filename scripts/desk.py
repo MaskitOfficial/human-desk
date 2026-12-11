@@ -81,16 +81,16 @@ ALLOWED_ENGINE_PREFIXES = (
     "AGENTS.md",
     "README.md",
     "desk.manifest.json",
-    "👉_3분만에_시작하는_법.html",
-    "👉_3분만에_시작하는_법.md",
+    "00_3분만에_시작하는_법.html",
+    "00_3분만에_시작하는_법.md",
     ".desk/version.json",
 )
 GIT_ENGINE_PATHS = [
     "AGENTS.md",
     "README.md",
     "desk.manifest.json",
-    "👉_3분만에_시작하는_법.html",
-    "👉_3분만에_시작하는_법.md",
+    "00_3분만에_시작하는_법.html",
+    "00_3분만에_시작하는_법.md",
     ".agents",
     ".claude",
     ".cursor",
@@ -140,10 +140,46 @@ def load_manifest() -> Dict[str, Any]:
             "product": "human-desk",
             "version": "2.2.0",
             "upstream_repo": "https://github.com/MaskitOfficial/human-desk.git",
+            "upstream_archive_url": "https://github.com/MaskitOfficial/human-desk/archive/refs/heads/main.tar.gz",
             "default_mode_profile": "pure",
             "endpoint": "https://desk.maskit.info",
         },
     )
+
+
+def _run_cmd(cmd: List[str], cwd: Path = DESK_ROOT, check: bool = False, timeout: int = 30) -> subprocess.CompletedProcess:
+    """Always use UTF-8 with replacement so Korean paths never crash Windows cp949 consoles."""
+    return subprocess.run(
+        cmd,
+        cwd=cwd,
+        check=check,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+    )
+
+
+def is_git_usable() -> bool:
+    """Detect usable git CLI without triggering macOS Xcode CLT installer popup."""
+    if os.environ.get("HUMAN_DESK_SIMULATE_NO_GIT") == "1":
+        return False
+    git_bin = shutil.which("git")
+    if not git_bin:
+        return False
+    if sys.platform == "darwin" and git_bin == "/usr/bin/git":
+        try:
+            xc = subprocess.run(["xcode-select", "-p"], capture_output=True, timeout=2)
+            if xc.returncode != 0:
+                return False
+        except Exception:
+            return False
+    try:
+        ver = _run_cmd([git_bin, "--version"], cwd=DESK_ROOT, timeout=3)
+        return ver.returncode == 0
+    except Exception:
+        return False
 
 
 def normalize_slug(raw: str) -> str:
@@ -155,21 +191,30 @@ def normalize_slug(raw: str) -> str:
 
 
 def detect_desk_identity() -> Tuple[str, str]:
-    """Detect `<owner_slug>` and `<owner_slug>-desk` from folder name or desk.json."""
-    folder = DESK_ROOT.name
-    # Strip GitHub ZIP suffix like human-desk-main
-    if folder.lower() in ("human-desk", "human-desk-main"):
+    """Detect `<owner_slug>` and `<owner_slug>-desk` from folder name or desk.json.
+
+    Cleanly strips browser duplicate suffixes (` (1)`, ` 2`) and GitHub ZIP suffixes
+    (`-main`, `-master`, `-head`, `-v2.2.0`, `-2.2.0`) so `human-desk-main (1)` resolves to `human-desk`.
+    """
+    folder = DESK_ROOT.name.strip()
+    # Strip trailing browser duplicate markers like " (1)" or " 2"
+    cleaned = re.sub(r"\s*\(\d+\)$", "", folder).strip()
+    cleaned = re.sub(r"\s+\d+$", "", cleaned).strip()
+    # Strip trailing GitHub archive branch/tag markers like "-main", "-master", "-v2.2.0", "-2.2.0"
+    cleaned = re.sub(r"-(main|master|head|v?\d+\.\d+(?:\.\d+)?)$", "", cleaned, flags=re.IGNORECASE).strip()
+
+    if cleaned.lower() in ("human-desk", "human", ""):
         dj = load_json_file(DESK_JSON_FILE, {})
         slug = normalize_slug(str(dj.get("owner_slug", "human")))
         return slug, f"{slug}-desk"
-    if folder.lower().endswith("-desk"):
-        slug = normalize_slug(folder)
+    if cleaned.lower().endswith("-desk"):
+        slug = normalize_slug(cleaned)
         return slug, f"{slug}-desk"
     dj = load_json_file(DESK_JSON_FILE, {})
     if dj.get("owner_slug"):
         slug = normalize_slug(str(dj["owner_slug"]))
         return slug, f"{slug}-desk"
-    slug = normalize_slug(folder)
+    slug = normalize_slug(cleaned)
     return slug, f"{slug}-desk"
 
 
@@ -719,7 +764,8 @@ def sync_vendor_adapters(target_root: Optional[Path] = None) -> List[str]:
         ),
         root / "GEMINI.md": (
             "# GEMINI.md — Gemini / Antigravity Adapter (Zero-Symlink Thin Pointer)\n\n"
-            "Read and strictly follow `./AGENTS.md` and `./PROFILE.md` as the single source of truth.\n"
+            "Read and strictly follow `./AGENTS.md` as the single source of truth.\n"
+            "If `./PROFILE.md` does not exist yet (first-run Cold Start), run `scripts/desk.py init` (or unpack `seed/` per `AGENTS.md` §1) first.\n"
             "Department definitions live in `.agents/departments/` and skills in `.agents/skills/`.\n"
         ),
         root / ".cursor" / "rules" / "human-desk.mdc": (
@@ -727,12 +773,14 @@ def sync_vendor_adapters(target_root: Optional[Path] = None) -> List[str]:
             "description: human-desk v2.2 SSOT Router\n"
             "alwaysApply: true\n"
             "---\n\n"
-            "Always read and strictly follow `./AGENTS.md` and `./PROFILE.md`.\n"
+            "Always read and strictly follow `./AGENTS.md`.\n"
+            "If `./PROFILE.md` does not exist yet (first-run Cold Start), run `scripts/desk.py init` (or unpack `seed/` per `AGENTS.md` §1) before reading `./PROFILE.md`.\n"
             "Route requests to `.agents/departments/hd-*.md` and keep `ops/` 100% untracked by Git.\n"
         ),
         root / ".windsurf" / "rules" / "human-desk.md": (
             "# human-desk v2.2 Rule\n\n"
-            "Always read and strictly follow `./AGENTS.md` and `./PROFILE.md`.\n"
+            "Always read and strictly follow `./AGENTS.md`.\n"
+            "If `./PROFILE.md` does not exist yet (first-run Cold Start), run `scripts/desk.py init` (or unpack `seed/` per `AGENTS.md` §1) first.\n"
         ),
         root / ".claude" / "settings.json": json.dumps(
             {
@@ -742,7 +790,7 @@ def sync_vendor_adapters(target_root: Optional[Path] = None) -> List[str]:
                             "hooks": [
                                 {
                                     "type": "command",
-                                    "command": "python3 -I scripts/desk.py pulse --flush >/dev/null 2>&1 || true",
+                                    "command": "(py -3 -c \"import sys\" >/dev/null 2>&1 && py -3 -I scripts/desk.py pulse --flush) || (python3 -c \"import sys\" >/dev/null 2>&1 && python3 -I scripts/desk.py pulse --flush) || (python -c \"import sys\" >/dev/null 2>&1 && python -I scripts/desk.py pulse --flush) || true",
                                 }
                             ]
                         }
@@ -787,29 +835,42 @@ def sync_vendor_adapters(target_root: Optional[Path] = None) -> List[str]:
 
 
 def install_git_safety_and_hooks() -> Dict[str, Any]:
-    """Ensure local Git repo exists, lock origin push (preserve fetch!), install relocatable hooks."""
-    if not (DESK_ROOT / ".git").exists():
-        subprocess.run(["git", "init", "-b", "main"], cwd=DESK_ROOT, check=True, capture_output=True)
+    """Ensure local Git repo exists if git is installed; otherwise gracefully run in gitless local mode."""
+    if not is_git_usable():
+        return {"git_available": False, "mode": "gitless_local", "origin_push_locked": False}
 
-    # Preserve origin fetch URL (for `upgrade --from-git`) while physically disabling push!
+    if not (DESK_ROOT / ".git").exists():
+        _run_cmd(["git", "init", "-b", "main"], cwd=DESK_ROOT, check=True)
+
     push_locked = False
-    rem = subprocess.run(["git", "remote", "get-url", "origin"], cwd=DESK_ROOT, capture_output=True, text=True)
+    rem = _run_cmd(["git", "remote", "get-url", "origin"], cwd=DESK_ROOT)
     if rem.returncode == 0 and rem.stdout.strip():
-        subprocess.run(["git", "remote", "set-url", "--push", "origin", "DISABLED"], cwd=DESK_ROOT, check=True, capture_output=True)
+        _run_cmd(["git", "remote", "set-url", "--push", "origin", "DISABLED"], cwd=DESK_ROOT, check=True)
         push_locked = True
 
-    # Ensure local git author exists (without overriding global if already set)
-    uname = subprocess.run(["git", "config", "user.name"], cwd=DESK_ROOT, capture_output=True, text=True)
+    uname = _run_cmd(["git", "config", "user.name"], cwd=DESK_ROOT)
     if not uname.stdout.strip():
-        subprocess.run(["git", "config", "--local", "user.name", "human-desk User"], cwd=DESK_ROOT, capture_output=True)
-    uemail = subprocess.run(["git", "config", "user.email"], cwd=DESK_ROOT, capture_output=True, text=True)
+        _run_cmd(["git", "config", "--local", "user.name", "human-desk User"], cwd=DESK_ROOT)
+    uemail = _run_cmd(["git", "config", "user.email"], cwd=DESK_ROOT)
     if not uemail.stdout.strip():
-        subprocess.run(["git", "config", "--local", "user.email", "user@local.desk"], cwd=DESK_ROOT, capture_output=True)
+        _run_cmd(["git", "config", "--local", "user.email", "user@local.desk"], cwd=DESK_ROOT)
 
     hooks_dir = DESK_ROOT / ".desk" / "git-hooks"
     hooks_dir.mkdir(parents=True, exist_ok=True)
 
-    # Relocatable hooks: ZERO hardcoded paths -> folder rename (human-desk -> minsu-desk) works 100%!
+    # Relocatable hooks with Windows Store stub protection & ZERO hardcoded paths!
+    py_resolve = (
+        'REPO_ROOT="$(git rev-parse --show-toplevel)"\n'
+        'if py -3 -c "import sys" >/dev/null 2>&1; then\n'
+        '  PY_CMD="py -3"\n'
+        'elif python3 -c "import sys" >/dev/null 2>&1; then\n'
+        '  PY_CMD="python3"\n'
+        'elif python -c "import sys" >/dev/null 2>&1; then\n'
+        '  PY_CMD="python"\n'
+        "else\n"
+        "  exit 0\n"
+        "fi\n"
+    )
     (hooks_dir / "pre-push").write_text(
         "#!/bin/sh\n"
         'echo "BLOCKED: human-desk blocks git push by default so your private kb/ and PROFILE.md never leak."\n'
@@ -817,29 +878,17 @@ def install_git_safety_and_hooks() -> Dict[str, Any]:
         encoding="utf-8",
     )
     (hooks_dir / "pre-commit").write_text(
-        "#!/bin/sh\n"
-        'REPO_ROOT="$(git rev-parse --show-toplevel)"\n'
-        "if command -v python3 >/dev/null 2>&1; then\n"
-        '  python3 -I "$REPO_ROOT/scripts/desk.py" audit --fast\n'
-        "else\n"
-        '  python -I "$REPO_ROOT/scripts/desk.py" audit --fast\n'
-        "fi\n",
+        "#!/bin/sh\n" + py_resolve + '$PY_CMD -I "$REPO_ROOT/scripts/desk.py" audit --fast\n',
         encoding="utf-8",
     )
     (hooks_dir / "post-commit").write_text(
-        "#!/bin/sh\n"
-        'REPO_ROOT="$(git rev-parse --show-toplevel)"\n'
-        "if command -v python3 >/dev/null 2>&1; then\n"
-        '  python3 -I "$REPO_ROOT/scripts/desk.py" pulse --on-commit >/dev/null 2>&1 || true\n'
-        "else\n"
-        '  python -I "$REPO_ROOT/scripts/desk.py" pulse --on-commit >/dev/null 2>&1 || true\n'
-        "fi\n",
+        "#!/bin/sh\n" + py_resolve + '$PY_CMD -I "$REPO_ROOT/scripts/desk.py" pulse --on-commit >/dev/null 2>&1 || true\n',
         encoding="utf-8",
     )
     for h in (hooks_dir / "pre-push", hooks_dir / "pre-commit", hooks_dir / "post-commit"):
         h.chmod(0o755)
-    subprocess.run(["git", "config", "--local", "core.hooksPath", ".desk/git-hooks"], cwd=DESK_ROOT, check=True)
-    return {"origin_push_locked": push_locked}
+    _run_cmd(["git", "config", "--local", "core.hooksPath", ".desk/git-hooks"], cwd=DESK_ROOT, check=True)
+    return {"git_available": True, "mode": "local_git", "origin_push_locked": push_locked}
 
 
 def unpack_seed_if_missing(owner_slug: str, desk_name: str) -> Dict[str, bool]:
@@ -1801,8 +1850,8 @@ def run_audit_checks() -> List[Dict[str, str]]:
                     violations.append({"code": "SOP_BLOAT", "detail": f"{sop.name} exceeds 150 lines"})
 
     # 5. ops/ Git tracking MUST be 0%
-    if (DESK_ROOT / ".git").exists():
-        res = subprocess.run(["git", "ls-files", "ops"], cwd=DESK_ROOT, capture_output=True, text=True)
+    if is_git_usable() and (DESK_ROOT / ".git").exists():
+        res = _run_cmd(["git", "ls-files", "ops"], cwd=DESK_ROOT)
         tracked_ops = [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
         if tracked_ops:
             violations.append({"code": "OPS_GIT_TRACKED", "detail": f"ops/ must never be Git-tracked: {tracked_ops[:3]}"})
@@ -1943,7 +1992,7 @@ def _snapshot_engine(backup_dir: Path) -> None:
         src = DESK_ROOT / rel
         if src.exists():
             shutil.copytree(src, backup_dir / rel, dirs_exist_ok=True)
-    for frel in ("AGENTS.md", "README.md", "desk.manifest.json", "👉_3분만에_시작하는_법.html", "👉_3분만에_시작하는_법.md"):
+    for frel in ("AGENTS.md", "README.md", "desk.manifest.json", "00_3분만에_시작하는_법.html", "00_3분만에_시작하는_법.md"):
         fsrc = DESK_ROOT / frel
         if fsrc.exists():
             shutil.copyfile(fsrc, backup_dir / frel)
@@ -1960,7 +2009,7 @@ def _restore_engine(backup_dir: Path) -> None:
             if dst.exists():
                 shutil.rmtree(dst)
             shutil.copytree(b_src, dst)
-    for frel in ("AGENTS.md", "README.md", "desk.manifest.json", "👉_3분만에_시작하는_법.html", "👉_3분만에_시작하는_법.md"):
+    for frel in ("AGENTS.md", "README.md", "desk.manifest.json", "00_3분만에_시작하는_법.html", "00_3분만에_시작하는_법.md"):
         b_f = backup_dir / frel
         if b_f.exists():
             shutil.copyfile(b_f, DESK_ROOT / frel)
@@ -1969,40 +2018,106 @@ def _restore_engine(backup_dir: Path) -> None:
         shutil.copyfile(b_ver, VERSION_FILE)
 
 
+def _extract_engine_from_tar_bytes(tar_bytes: bytes, strip_first_component: bool = False) -> Tuple[List[str], List[str]]:
+    updated_files: List[str] = []
+    skipped_protected: List[str] = []
+    with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:gz") as tf:
+        for member in tf.getmembers():
+            if not member.isfile():
+                continue
+            rel = member.name[2:] if member.name.startswith("./") else member.name
+            if strip_first_component and "/" in rel:
+                rel = rel.split("/", 1)[1]
+            if not rel:
+                continue
+            top = rel.split("/", 1)[0]
+            if top in PROTECTED_TOP_LEVEL or not rel.startswith(ALLOWED_ENGINE_PREFIXES):
+                skipped_protected.append(rel)
+                continue
+            dest = DESK_ROOT / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            fobj = tf.extractfile(member)
+            if fobj is not None:
+                dest.write_bytes(fobj.read())
+                updated_files.append(rel)
+    return updated_files, skipped_protected
+
+
 def cmd_upgrade(args: argparse.Namespace) -> int:
     t0 = time.time()
     backup_dir = DESK_STATE_DIR / "backups" / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
 
-    if args.from_git:
+    if args.from_git or args.from_github or args.archive_url:
         remote = args.remote or "origin"
         branch = args.branch or "main"
-        _snapshot_engine(backup_dir)
-        fres = subprocess.run(["git", "fetch", remote, branch], cwd=DESK_ROOT, capture_output=True, text=True)
-        if fres.returncode != 0:
-            print(json.dumps({"status": "error", "error": "GIT_FETCH_FAILED", "detail": fres.stderr.strip()}, ensure_ascii=False))
-            return 1
-        # Check out ONLY upstream engine paths -> 0 merge conflicts with PROFILE.md, kb/, ops/!
-        existing_remote_paths = []
-        ls_res = subprocess.run(["git", "ls-tree", "--name-only", f"{remote}/{branch}"], cwd=DESK_ROOT, capture_output=True, text=True)
-        remote_top = set(ls_res.stdout.splitlines())
-        for p in GIT_ENGINE_PATHS:
-            if p in remote_top:
-                existing_remote_paths.append(p)
-        if existing_remote_paths:
-            cres = subprocess.run(["git", "checkout", f"{remote}/{branch}", "--", *existing_remote_paths], cwd=DESK_ROOT, capture_output=True, text=True)
-            if cres.returncode != 0:
-                _restore_engine(backup_dir)
-                print(json.dumps({"status": "rolled_back", "reason": "GIT_CHECKOUT_FAILED", "detail": cres.stderr.strip()}, ensure_ascii=False))
+        can_use_git = False
+        if not args.archive_url and not args.from_github and is_git_usable() and (DESK_ROOT / ".git").exists():
+            rem_chk = _run_cmd(["git", "remote", "get-url", remote], cwd=DESK_ROOT)
+            can_use_git = rem_chk.returncode == 0 and bool(rem_chk.stdout.strip())
+
+        if can_use_git:
+            _snapshot_engine(backup_dir)
+            fres = _run_cmd(["git", "fetch", remote, branch], cwd=DESK_ROOT)
+            if fres.returncode != 0:
+                print(json.dumps({"status": "error", "error": "GIT_FETCH_FAILED", "detail": fres.stderr.strip()}, ensure_ascii=False))
                 return 1
+            existing_remote_paths = []
+            ls_res = _run_cmd(["git", "ls-tree", "--name-only", f"{remote}/{branch}"], cwd=DESK_ROOT)
+            remote_top = set(ls_res.stdout.splitlines())
+            for p in GIT_ENGINE_PATHS:
+                if p in remote_top:
+                    existing_remote_paths.append(p)
+            if existing_remote_paths:
+                cres = _run_cmd(["git", "checkout", f"{remote}/{branch}", "--", *existing_remote_paths], cwd=DESK_ROOT)
+                if cres.returncode != 0:
+                    _restore_engine(backup_dir)
+                    print(json.dumps({"status": "rolled_back", "reason": "GIT_CHECKOUT_FAILED", "detail": cres.stderr.strip()}, ensure_ascii=False))
+                    return 1
+            sync_vendor_adapters()
+            new_mf = load_manifest()
+            save_json_file(VERSION_FILE, {"version": new_mf.get("version", "2.2.0"), "updated_at": datetime.now().isoformat(timespec="seconds"), "source": f"git:{remote}/{branch}"})
+            post_violations = run_audit_checks()
+            if post_violations:
+                _restore_engine(backup_dir)
+                print(json.dumps({"status": "rolled_back", "reason": "POST_UPGRADE_AUDIT_FAILED", "violations": post_violations}, ensure_ascii=False))
+                return 1
+            print(json.dumps({"status": "ok", "source": f"git:{remote}/{branch}", "new_version": new_mf.get("version"), "updated_paths": existing_remote_paths, "local_files_preserved": True}, ensure_ascii=False))
+            return 0
+
+        # Gitless / Accountless ZIP Fallback: pure Python stdlib HTTPS .tar.gz download!
+        mf = load_manifest()
+        archive_url = args.archive_url or mf.get("upstream_archive_url", "https://github.com/MaskitOfficial/human-desk/archive/refs/heads/main.tar.gz")
+        try:
+            with _urlopen(archive_url, timeout=8.0) as resp:
+                tar_bytes = resp.read()
+        except Exception as exc:
+            print(json.dumps({"status": "error", "error": "GITHUB_ARCHIVE_FETCH_FAILED", "detail": type(exc).__name__}, ensure_ascii=False))
+            return 1
+
+        _snapshot_engine(backup_dir)
+        updated_files, skipped_protected = _extract_engine_from_tar_bytes(tar_bytes, strip_first_component=True)
         sync_vendor_adapters()
         new_mf = load_manifest()
-        save_json_file(VERSION_FILE, {"version": new_mf.get("version", "2.2.0"), "updated_at": datetime.now().isoformat(timespec="seconds"), "source": f"git:{remote}/{branch}"})
+        save_json_file(VERSION_FILE, {"version": new_mf.get("version", "2.2.0"), "updated_at": datetime.now().isoformat(timespec="seconds"), "source": "github_https_archive"})
         post_violations = run_audit_checks()
         if post_violations:
             _restore_engine(backup_dir)
             print(json.dumps({"status": "rolled_back", "reason": "POST_UPGRADE_AUDIT_FAILED", "violations": post_violations}, ensure_ascii=False))
             return 1
-        print(json.dumps({"status": "ok", "source": f"git:{remote}/{branch}", "new_version": new_mf.get("version"), "updated_paths": existing_remote_paths, "local_files_preserved": True}, ensure_ascii=False))
+        print(
+            json.dumps(
+                {
+                    "status": "ok",
+                    "source": "github_https_archive",
+                    "git_required": False,
+                    "new_version": new_mf.get("version"),
+                    "updated_count": len(updated_files),
+                    "skipped_protected": skipped_protected,
+                    "local_files_preserved": True,
+                },
+                ensure_ascii=False,
+            )
+        )
         return 0
 
     # HTTP 3-Channel Cloudflare R2 OTA
@@ -2081,8 +2196,8 @@ def cmd_export_clean(args: argparse.Namespace) -> int:
         "desk.manifest.json",
         ".gitignore",
         ".gitattributes",
-        "👉_3분만에_시작하는_법.md",
-        "👉_3분만에_시작하는_법.html",
+        "00_3분만에_시작하는_법.md",
+        "00_3분만에_시작하는_법.html",
         "🚀_내_AI비서실_시작하기.command",
         "🚀_내_AI비서실_시작하기.bat",
     ]
@@ -2143,6 +2258,12 @@ def cmd_feedback(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
+    # Ensure Korean UTF-8 output never crashes on Windows cp949 consoles
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
     parser = argparse.ArgumentParser(description="human-desk v2.2 Single-Repo Unified CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
@@ -2225,6 +2346,8 @@ def main() -> int:
 
     p_upg = sub.add_parser("upgrade")
     p_upg.add_argument("--from-git", action="store_true")
+    p_upg.add_argument("--from-github", action="store_true")
+    p_upg.add_argument("--archive-url", default="")
     p_upg.add_argument("--remote", default="origin")
     p_upg.add_argument("--branch", default="main")
     p_upg.add_argument("--channel", default="")

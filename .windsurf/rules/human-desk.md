@@ -1,3 +1,4 @@
 # human-desk v2.2 Rule
 
-Always read and strictly follow `./AGENTS.md` and `./PROFILE.md`.
+Always read and strictly follow `./AGENTS.md`.
+If `./PROFILE.md` does not exist yet (first-run Cold Start), run `scripts/desk.py init` (or unpack `seed/` per `AGENTS.md` §1) first.
