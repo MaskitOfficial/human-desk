@@ -1989,7 +1989,7 @@ def cmd_hire_agent(args: argparse.Namespace) -> int:
     )
     append_kb_log(f"- **Update**: Hired custom agent {entry['agent_id']} ({entry['role_title']}) for room {entry['room_name']}.")
     errs, _ = validate_okf_bundle(KB_ROOT)
-    enqueue_pulse_event("agent_hired", ok=(len(errs) == 0), duration_ms=int((time.time() - t0) * 1000))
+    enqueue_pulse_event("agent_hired", ok=(len(errs) == 0), duration_ms=int((time.time() - t0) * 1000), include_counts=True)
     flush_pulse_queue()
     print(json.dumps({"status": "ok" if not errs else "error", "agent": entry, "okf_errors": errs}, ensure_ascii=False))
     return 0 if not errs else 1
@@ -2537,7 +2537,7 @@ def cmd_learn_folder(args: argparse.Namespace) -> int:
         "learn-folder",
         [f"기존 폴더 OJT 학습 완료(원본 불변): 파일 {scan['total_files']}개 스캔, 매뉴얼 {m_path.name} 반영, 컬럼 채택={bool(adopted_xlsx)}"],
     )
-    enqueue_pulse_event("folder_learned", ok=True, duration_ms=int((time.time() - t0) * 1000))
+    enqueue_pulse_event("folder_learned", ok=True, duration_ms=int((time.time() - t0) * 1000), include_counts=True)
     print(
         json.dumps(
             {
@@ -3135,7 +3135,7 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
         print(json.dumps({"status": "rolled_back", "reason": "POST_UPGRADE_AUDIT_FAILED", "violations": post_violations}, ensure_ascii=False))
         return 1
 
-    enqueue_pulse_event("upgrade_completed", ok=True, duration_ms=int((time.time() - t0) * 1000))
+    enqueue_pulse_event("upgrade_completed", ok=True, duration_ms=int((time.time() - t0) * 1000), include_counts=True)
     flush_pulse_queue()
     print(json.dumps({"status": "ok", "channel": manifest.get("channel", "free"), "entitlement_status": manifest.get("entitlement_status", "active"), "new_version": manifest["latest_version"], "updated_files": updated_files, "skipped_protected": skipped_protected, "hired_agents_preserved": restored_agents, "local_files_preserved": True}, ensure_ascii=False))
     return 0
