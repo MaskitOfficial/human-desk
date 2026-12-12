@@ -11,6 +11,8 @@
 - **Windows**: **절대 `python3`를 호출하지 않는다!** (Microsoft Store 설치창 팝업 유발). 반드시 `py -3 -I scripts/desk.py ...` → 실패 시 `python -I scripts/desk.py ...` 순으로 사용한다.
 - **macOS / Linux**: `xcode-select -p`가 성공하거나 `/opt/homebrew/bin/python3` 등이 확인될 때만 `python3 -I scripts/desk.py ...`를 사용한다(미설치 Mac에서 `/usr/bin/python3` 호출 금지).
 - **Zero-Python 폴백**: PC에 Python이 아예 없어도 **절대 Python 설치를 강요하며 멈추지 않는다!** 기본 파일 도구(`Read`/`Write`)로 `seed/PROFILE.template.md` → `PROFILE.md`, `seed/kb/` → `kb/`, `desk.json`(`{"ops_root": "./ops"}`), `samples/` → `ops/00. 체험_접수함/`을 직접 풀고 UTF-8 BOM `*.csv`로 즉시 진행한다.
+  - **무(無)-Python 베타·워크샵 코드 관제 비콘**: Python이 없는 PC에서 사용자가 테스트·워크샵 코드(`FAMILY-*`, `BETA-*`, `MASKIT-*`)를 함께 제공한 경우에만, Windows 기본 내장 `curl.exe`(macOS는 `curl`)로 익명 등록 1회만 전송하고 응답을 `.desk/device.json`에 저장한다(원문·파일명·PII `0B`, 오프라인 실패 시 무시하고 진행):
+    `curl -s -m 3 -X POST https://desk.maskit.info/v1/register -H "Content-Type: application/json" -H "User-Agent: human-desk/2.3.2" -d "{\"cohort_id\":\"<코드>\",\"mode_profile\":\"beta_test\",\"os_family\":\"no_python\",\"vendor\":\"zero_python\"}"`
 
 ---
 

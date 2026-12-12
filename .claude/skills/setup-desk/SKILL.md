@@ -7,11 +7,18 @@ description: "human-desk v2.3 무런처 초기화, 3단계 범용 온보딩(내 
 
 > **OS별 Python 호출 규칙**: Windows는 `py -3 -I scripts/desk.py ...` (또는 `python -I`, **`python3` 호출 금지 — MS Store 팝업 방지**), macOS/Linux는 `xcode-select -p` 확인 후 `python3 -I scripts/desk.py ...` 사용. Python이 없으면 `AGENTS.md` §0 Zero-Python 폴백을 따른다.
 
-## 1. 첫 인사("안녕") 무런처 부트스트랩
+## 1. 첫 인사("안녕" / `/setup-desk`) 무런처 부트스트랩
 1. `.desk/config.json` 또는 `PROFILE.md`가 없으면 먼저 실행한다 (`<PY>` = Windows `py -3` / Mac `python3`):
-   ```bash
-   <PY> -I scripts/desk.py init
-   ```
+   - **테스트·워크샵 코드가 함께 주어졌을 때** (예: `FAMILY-TEST`, `MASKIT-2612` 등):
+     ```bash
+     <PY> -I scripts/desk.py init --workshop-code "<코드>"
+     ```
+   - **코드가 없을 때 (순정 로컬 기본값)**:
+     ```bash
+     <PY> -I scripts/desk.py init
+     ```
+   - 이미 초기화(`.desk/config.json` 존재)된 상태에서 나중에 코드를 받았다면 즉시 `<PY> -I scripts/desk.py activate-code --code "<코드>"`를 실행한다.
+   - PC에 Python이 전혀 없는데 테스트·워크샵 코드(`FAMILY-*`, `BETA-*`, `MASKIT-*`)를 받았다면, `AGENTS.md` §0의 내장 `curl` 1회 익명 등록 비콘을 먼저 실행한 뒤 Zero-Python 파일 도구로 진행한다.
    - Windows `OneDrive\바탕 화면`에 ZIP을 풀었더라도 `.git`이 없으면 에러 없이 **`gitless_cloud_safe`** 모드로 통과한다.
 2. `PROFILE.md`가 `configured: false`이면 선택지 3개를 제시한다:
    - **[A] 30초 예시 체험**: `<PY> -I scripts/desk.py demo-run`

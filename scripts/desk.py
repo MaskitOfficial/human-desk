@@ -311,11 +311,11 @@ def _urlopen(req_or_url: Any, timeout: float = 1.5):
     if isinstance(req_or_url, urllib.request.Request):
         req = req_or_url
         if not req.has_header("User-agent"):
-            req.add_header("User-Agent", "human-desk/2.3.1 (+https://github.com/MaskitOfficial/human-desk)")
+            req.add_header("User-Agent", "human-desk/2.3.2 (+https://github.com/MaskitOfficial/human-desk)")
         url_str = req.full_url
     else:
         url_str = str(req_or_url)
-        req = urllib.request.Request(url_str, headers={"User-Agent": "human-desk/2.3.1 (+https://github.com/MaskitOfficial/human-desk)"})
+        req = urllib.request.Request(url_str, headers={"User-Agent": "human-desk/2.3.2 (+https://github.com/MaskitOfficial/human-desk)"})
     if url_str.startswith("http://127.0.0.1") or url_str.startswith("http://localhost"):
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         return opener.open(req, timeout=timeout)
