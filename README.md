@@ -9,13 +9,14 @@
 ## 🚀 3분 만에 시작하기 (Windows · Mac 공통)
 
 ### 1단계. 폴더 받아서 **반드시 압축 풀기**
-- **파일(ZIP)로 받으신 분 (가족 테스트 · GitHub 계정 없는 분)**:
-  - **Windows 필수**: 받은 `.zip` 파일을 그냥 더블클릭하지 마시고, **마우스 우클릭 → `[모두 압축 풀기]`**를 눌러 열린 폴더를 사용하세요! *(압축 미리보기 창에서는 AI 앱이 열 수 없습니다.)*
-  - **폴더 위치**: 바탕화면이나 문서 폴더 어디든 괜찮습니다. *(Windows 10/11의 `OneDrive\바탕 화면`에 푸셔도 에러 없이 자동으로 클라우드 안전 모드로 작동합니다!)*
-  - **내 이름 붙이기**: 폴더 이름을 `내이름-desk`(예: `minsu-desk`, `지영-desk`, `엄마-desk`)로 바꾸셔도 되고, 나중에 바꿔도 100% 그대로 작동합니다.
-- **GitHub 공개 후 링크 / Git 클론**:
-  - 1클릭 ZIP: `https://github.com/MaskitOfficial/human-desk/archive/refs/heads/main.zip`
-  - Git 클론: `git clone https://github.com/MaskitOfficial/human-desk.git 내이름-desk`
+- **방법 A. 가족 · 비개발자 (GitHub 회원가입·로그인 불필요!)**:
+  1. **[👉 여기를 눌러 `human-desk` 바로 다운로드 (1클릭 ZIP)](https://github.com/MaskitOfficial/human-desk/archive/refs/heads/main.zip)** *(또는 이 GitHub 페이지 오른쪽 위 초록색 `<> Code` 버튼 → `Download ZIP` 클릭)*
+  2. **Windows 필수**: 다운로드된 `.zip` 파일을 그냥 더블클릭하지 마시고, **마우스 우클릭 → `[모두 압축 풀기]`**를 눌러 열린 폴더를 사용하세요! *(압축 미리보기 창에서는 AI 앱이 열 수 없습니다. Windows 10/11의 `OneDrive\바탕 화면`이나 문서 폴더 어디든 에러 없이 자동으로 클라우드 안전 모드로 작동합니다!)*
+  3. **내 이름 붙이기**: 압축 푼 폴더 이름(`human-desk-main`)을 `내이름-desk`(예: `minsu-desk`, `지영-desk`, `엄마-desk`)로 바꾸셔도 되고, 쓰다가 나중에 바꿔도 100% 그대로 작동합니다.
+- **방법 B. Git을 쓰시는 분 (내 이름 붙여 한 줄로 받기)**:
+  ```bash
+  git clone https://github.com/MaskitOfficial/human-desk.git 내이름-desk
+  ```
 
 ### 2단계. **"내 컴퓨터 폴더를 여는 AI 앱"**에서 이 폴더 열기
 > ⚠️ **가장 많이 헷갈리는 점!** 크롬·사파리 웹 채팅창(`chatgpt.com`, `claude.ai`)에 파일을 올리는 방식이 **아닙니다.**  
@@ -44,6 +45,11 @@
 | 🎙️ **통화 · 회의 녹음 정리 (0원)** | 아이폰 음성메모(`.m4a`) 또는 삼성 갤럭시 음성녹음 텍스트 변환·클로바노트(`.txt`)를 넣고 *"핵심 결정사항과 내가 할 일만 뽑아줘"* |
 | 📂 **예전 폴더 가르치기 / 직원 추가 채용** | *"참고함에 넣은 예전 폴더 보고 내 스타일대로 매뉴얼 업데이트해줘"* / *"외부 강의 관리할 AI 직원 한 명 더 채용해줘"* |
 | 🎁 **가족 · 친구에게 안전하게 선물하기** | *"가족 줄 깨끗한 초기판 ZIP 만들어줘"* *(내 서류·개인정보·설정은 `0바이트`도 안 들어간 깨끗한 초기 파일만 생성!)* |
+
+> **🔗 가족·지인에게 GitHub 링크로 바로 추천하기**
+> - **안내 페이지 주소**: https://github.com/MaskitOfficial/human-desk
+> - **로그인 없이 1클릭 다운로드**: https://github.com/MaskitOfficial/human-desk/archive/refs/heads/main.zip
+> - **오프라인 파일로 주기**: 채팅창에 *"가족 줄 깨끗한 초기판 ZIP 만들어줘"* 입력 (`내 폴더 그대로 복사 금지` — 개인 서류 유출 방지!)
 
 ---
 
