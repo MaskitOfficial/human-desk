@@ -10,6 +10,9 @@ desk.json
 # Heavy I/O buffers
 imports/*
 !imports/.gitkeep
+!imports/기존폴더_참고함/
+imports/기존폴더_참고함/*
+!imports/기존폴더_참고함/.gitkeep
 exports/*
 !exports/.gitkeep
 

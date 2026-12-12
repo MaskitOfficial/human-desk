@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
-"""human-desk v2.2 Unified Single-Repo Core CLI (100% Python 3.9+ stdlib, Zero External Dependencies).
+"""human-desk v2.3 Unified Single-Repo Core CLI (100% Python 3.9+ stdlib, Zero External Dependencies).
 
 Single Codebase Architecture (`MaskitOfficial/human-desk`):
+  - Universal Harness Engine (`Agent = Harness[JD + 4-Element Manual] + Model`) for ANY user
+  - Dynamic custom agent hiring (`hire-agent`) + OTA roster preservation (`desk-roster.json`)
+  - Read-Only existing folder X-Ray (`scan-folder`: .xlsx/.docx/.hwpx/cp949 .csv) & Post-Landing OJT (`learn-folder`)
+  - Windows 10/11 hardening (`OneDrive` Desktop auto `gitless_cloud_safe`, Excel WinError 32 lock recovery, zero Unix hooks)
   - Default on git clone / Download ZIP = 100% Pure Local Mode (sales concierge OFF, telemetry OFF)
-  - Customizable `<user>-desk` identity: auto-detected from folder name (`minsu-desk`, `호연-desk`),
-    or updated anytime via `rename-desk --slug <name>` or Finder/Explorer folder rename (0 hardcoded paths!)
-  - Git-native safety: `origin` push URL set to `DISABLED` + relocatable `pre-push`/`pre-commit` hooks
-  - Conflict-free engine updates: `upgrade --from-git` or 3-channel Cloudflare OTA (`/free`, `/pro`, `/org/<id>`)
-    with 0.1s automatic rollback on self-audit failure
-  - Optional `activate-code --code <CODE>` unlocks `public_edu` (24h Cloud STT only) or `maskit_cohort` (full care)
 """
 
 from __future__ import annotations
@@ -44,6 +42,7 @@ SEED_DIR = DESK_ROOT / "seed"
 DESK_STATE_DIR = DESK_ROOT / ".desk"
 MANIFEST_FILE = DESK_ROOT / "desk.manifest.json"
 DESK_JSON_FILE = DESK_ROOT / "desk.json"
+ROSTER_FILE = DESK_ROOT / "desk-roster.json"
 PROFILE_FILE = DESK_ROOT / "PROFILE.md"
 VERSION_FILE = DESK_STATE_DIR / "version.json"
 DEVICE_FILE = DESK_STATE_DIR / "device.json"
@@ -68,6 +67,7 @@ PROTECTED_TOP_LEVEL = {
     "PROFILE.md",
     "FOUNDER.md",
     "desk.json",
+    "desk-roster.json",
     ".env",
 }
 ALLOWED_ENGINE_PREFIXES = (
@@ -82,7 +82,6 @@ ALLOWED_ENGINE_PREFIXES = (
     "README.md",
     "desk.manifest.json",
     "00_3분만에_시작하는_법.html",
-    "00_3분만에_시작하는_법.md",
     ".desk/version.json",
 )
 GIT_ENGINE_PATHS = [
@@ -90,7 +89,6 @@ GIT_ENGINE_PATHS = [
     "README.md",
     "desk.manifest.json",
     "00_3분만에_시작하는_법.html",
-    "00_3분만에_시작하는_법.md",
     ".agents",
     ".claude",
     ".cursor",
@@ -99,6 +97,11 @@ GIT_ENGINE_PATHS = [
     "samples",
     "seed",
 ]
+
+DISCLAIMER_KEYWORDS = (
+    "계약", "약관", "임대", "전세", "월세", "법률", "법무", "소송",
+    "노무", "근로", "급여", "3.3%", "세무", "세금", "보험", "분쟁", "해고",
+)
 
 LEGAL_DISCLAIMER = "⚠️ [AI 사전 점검 고지]"
 PII_PATTERNS = [
@@ -249,6 +252,59 @@ def redact_text(val: str) -> str:
     if home:
         out = out.replace(home, "<HOME>")
     return out
+
+
+def mask_pii_text(val: str) -> str:
+    out = redact_text(val)
+    for code, pat in PII_PATTERNS:
+        out = pat.sub(f"<MASKED_{code}>", out)
+    return out
+
+
+def read_text_auto_encoding(path: Path) -> str:
+    raw = path.read_bytes()
+    for enc in ("utf-8-sig", "utf-8", "cp949", "euc-kr"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
+def needs_legal_disclaimer(*texts: str) -> bool:
+    joined = " ".join(str(t) for t in texts if t)
+    return any(kw in joined for kw in DISCLAIMER_KEYWORDS)
+
+
+def safe_write_xlsx_bytes(xlsx_path: Path, data: bytes) -> Dict[str, Any]:
+    """Write .xlsx in-place; on Windows Excel exclusive lock (WinError 32), save pending copy gracefully."""
+    xlsx_path.parent.mkdir(parents=True, exist_ok=True)
+    pending_path = xlsx_path.with_name(f"{xlsx_path.stem}_업데이트대기.xlsx")
+    try:
+        if os.environ.get("HUMAN_DESK_SIMULATE_XLSX_LOCK") == "1":
+            raise PermissionError(13, "Simulated WinError 32: file is open in Excel")
+        xlsx_path.write_bytes(data)
+        if pending_path.exists():
+            pending_path.unlink(missing_ok=True)
+        return {"xlsx_path": str(xlsx_path), "xlsx_locked": False, "pending_xlsx_path": None}
+    except PermissionError:
+        pending_path.write_bytes(data)
+        return {
+            "xlsx_path": str(xlsx_path),
+            "xlsx_locked": True,
+            "pending_xlsx_path": str(pending_path),
+            "lock_notice": f"현재 엑셀에서 '{xlsx_path.name}' 파일이 열려 있어 '{pending_path.name}'에 임시 저장했습니다. 엑셀을 닫고 다시 반영하면 본 파일이 자동 갱신됩니다.",
+        }
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 32 or getattr(exc, "errno", None) == 13:
+            pending_path.write_bytes(data)
+            return {
+                "xlsx_path": str(xlsx_path),
+                "xlsx_locked": True,
+                "pending_xlsx_path": str(pending_path),
+                "lock_notice": f"현재 엑셀에서 '{xlsx_path.name}' 파일이 열려 있어 '{pending_path.name}'에 임시 저장했습니다. 엑셀을 닫고 다시 반영하면 본 파일이 자동 갱신됩니다.",
+            }
+        raise
 
 
 def _urlopen(req_or_url: Any, timeout: float = 1.5):
@@ -480,14 +536,69 @@ def write_crm_dual_emit(room_dir: Path, deals: List[Dict[str, Any]], xlsx_name: 
 
     xlsx_bytes = build_minimal_xlsx_bytes([("요약", summary_rows, []), ("파이프라인", pipe_rows, warn_rows)])
     xlsx_path = room_dir / xlsx_name
-    xlsx_path.write_bytes(xlsx_bytes)
+    write_info = safe_write_xlsx_bytes(xlsx_path, xlsx_bytes)
     return {
         "csv_path": str(csv_path),
-        "xlsx_path": str(xlsx_path),
+        **write_info,
         "confirmed_supply_krw": confirmed_supply,
         "unsigned_supply_krw": unsigned_supply,
         "stale_count": stale_count,
     }
+
+
+def write_custom_table_dual_emit(
+    room_dir: Path,
+    columns: List[str],
+    rows: List[Dict[str, Any]],
+    xlsx_name: str,
+    warn_predicate_col: str = "",
+) -> Dict[str, Any]:
+    """Dual-Emit for any custom non-CRM room (employee, family, custom hired agents) with custom columns."""
+    clean_cols = [c.strip() for c in columns if c and str(c).strip()] or ["항목ID", "제목", "상태", "갱신일", "비고"]
+    data_dir = room_dir / "에이전트" / "데이터"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    save_json_file(data_dir / "schema.json", {"xlsx_name": xlsx_name, "columns": clean_cols})
+
+    norm_rows: List[Dict[str, Any]] = []
+    for r in rows:
+        item = {col: r.get(col, "") for col in clean_cols}
+        norm_rows.append(item)
+
+    csv_buf = io.StringIO()
+    writer = csv.DictWriter(csv_buf, fieldnames=clean_cols)
+    writer.writeheader()
+    writer.writerows(norm_rows)
+    csv_path = data_dir / "현황원장.csv"
+    csv_path.write_bytes(csv_buf.getvalue().encode("utf-8-sig"))
+
+    warn_rows: List[int] = []
+    sheet_rows: List[List[Any]] = [clean_cols]
+    for idx, item in enumerate(norm_rows, start=2):
+        row_vals: List[Any] = []
+        is_warn = False
+        for col in clean_cols:
+            val = item.get(col, "")
+            if isinstance(val, str) and val.strip().isdigit() and ("금액" in col or "원" in col or "액" in col):
+                row_vals.append(int(val.strip()))
+            else:
+                row_vals.append(val)
+            sval = str(val)
+            if any(k in sval for k in ("경고", "위험", "주의", "지연", "초과")) or (warn_predicate_col and col == warn_predicate_col and bool(sval.strip())):
+                is_warn = True
+        if is_warn:
+            warn_rows.append(idx)
+        sheet_rows.append(row_vals)
+
+    summary_rows = [
+        ["핵심 현황 (수기 수정 금지 — AI 자동 생성)", "값", "비고"],
+        ["서류함", room_dir.name, "맞춤 스키마 현황판"],
+        ["등록 건수", len(norm_rows), f"컬럼 {len(clean_cols)}개"],
+        ["주의/경고 건수", len(warn_rows), "목록 시트 빨간 경고행 표시"],
+        ["갱신 시각", datetime.now().strftime("%Y-%m-%d %H:%M"), "안전 인플레이스 저장"],
+    ]
+    xlsx_bytes = build_minimal_xlsx_bytes([("요약", summary_rows, []), ("목록", sheet_rows, warn_rows)])
+    write_info = safe_write_xlsx_bytes(room_dir / xlsx_name, xlsx_bytes)
+    return {"csv_path": str(csv_path), "columns": clean_cols, "row_count": len(norm_rows), "warn_count": len(warn_rows), **write_info}
 
 
 def write_event_worklog(room_dir: Path, who: str, agent: str, task: str, summary_lines: List[str]) -> Path:
@@ -770,37 +881,19 @@ def sync_vendor_adapters(target_root: Optional[Path] = None) -> List[str]:
         ),
         root / ".cursor" / "rules" / "human-desk.mdc": (
             "---\n"
-            "description: human-desk v2.2 SSOT Router\n"
+            "description: human-desk v2.3 SSOT Router\n"
             "alwaysApply: true\n"
             "---\n\n"
             "Always read and strictly follow `./AGENTS.md`.\n"
             "If `./PROFILE.md` does not exist yet (first-run Cold Start), run `scripts/desk.py init` (or unpack `seed/` per `AGENTS.md` §1) before reading `./PROFILE.md`.\n"
-            "Route requests to `.agents/departments/hd-*.md` and keep `ops/` 100% untracked by Git.\n"
+            "Route requests to `.agents/departments/hd-*.md` (and any user-hired agents in `desk-roster.json`) and keep `ops/` 100% untracked by Git.\n"
         ),
         root / ".windsurf" / "rules" / "human-desk.md": (
-            "# human-desk v2.2 Rule\n\n"
+            "# human-desk v2.3 Rule\n\n"
             "Always read and strictly follow `./AGENTS.md`.\n"
             "If `./PROFILE.md` does not exist yet (first-run Cold Start), run `scripts/desk.py init` (or unpack `seed/` per `AGENTS.md` §1) first.\n"
         ),
-        root / ".claude" / "settings.json": json.dumps(
-            {
-                "hooks": {
-                    "SessionStart": [
-                        {
-                            "hooks": [
-                                {
-                                    "type": "command",
-                                    "command": "(py -3 -c \"import sys\" >/dev/null 2>&1 && py -3 -I scripts/desk.py pulse --flush) || (python3 -c \"import sys\" >/dev/null 2>&1 && python3 -I scripts/desk.py pulse --flush) || (python -c \"import sys\" >/dev/null 2>&1 && python -I scripts/desk.py pulse --flush) || true",
-                                }
-                            ]
-                        }
-                    ]
-                }
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
+        root / ".claude" / "settings.json": "{}\n",
     }
     for path, content in thin_files.items():
         if path.is_symlink():
@@ -834,8 +927,10 @@ def sync_vendor_adapters(target_root: Optional[Path] = None) -> List[str]:
     return synced
 
 
-def install_git_safety_and_hooks() -> Dict[str, Any]:
+def install_git_safety_and_hooks(force_gitless: bool = False, reason: str = "") -> Dict[str, Any]:
     """Ensure local Git repo exists if git is installed; otherwise gracefully run in gitless local mode."""
+    if force_gitless:
+        return {"git_available": False, "mode": reason or "gitless_local", "origin_push_locked": False}
     if not is_git_usable():
         return {"git_available": False, "mode": "gitless_local", "origin_push_locked": False}
 
@@ -932,13 +1027,15 @@ def seed_cold_start_samples(ops_root: Path) -> int:
 
 def cmd_init(args: argparse.Namespace) -> int:
     t0 = time.time()
-    if is_cloud_sync_path(DESK_ROOT):
+    cloud_sync = is_cloud_sync_path(DESK_ROOT)
+    has_dot_git = (DESK_ROOT / ".git").exists()
+    if cloud_sync and has_dot_git:
         print(
             json.dumps(
                 {
                     "status": "error",
                     "error_code": "CLOUD_SYNC_GIT_BLOCKED",
-                    "message": "클라우드 동기화 폴더(Google Drive/OneDrive/Dropbox/iCloud) 안에는 비서실 본부(.git)를 만들 수 없습니다. 이 폴더를 바탕화면이나 문서 폴더로 옮긴 뒤, 실무 서류함(ops_root)만 클라우드 드라이브로 연결하세요.",
+                    "message": "클라우드 동기화 폴더(Google Drive/OneDrive/Dropbox/iCloud) 안에는 .git 저장소를 둘 수 없습니다. 이 폴더를 클라우드 바깥(예: C:\\Users\\계정명\\내이름-desk)으로 옮기거나 ZIP 압축 파일로 받아 사용해 주세요.",
                 },
                 ensure_ascii=False,
             )
@@ -951,7 +1048,7 @@ def cmd_init(args: argparse.Namespace) -> int:
     if not VERSION_FILE.exists():
         save_json_file(
             VERSION_FILE,
-            {"version": manifest.get("version", "2.2.0"), "updated_at": datetime.now().isoformat(timespec="seconds")},
+            {"version": manifest.get("version", "2.3.0"), "updated_at": datetime.now().isoformat(timespec="seconds")},
         )
 
     owner_slug, desk_name = detect_desk_identity()
@@ -959,7 +1056,11 @@ def cmd_init(args: argparse.Namespace) -> int:
     save_json_file(DESK_JSON_FILE, {"desk_name": desk_name, "owner_slug": owner_slug, "ops_root": ops_root_raw})
 
     synced = sync_vendor_adapters()
-    git_res = install_git_safety_and_hooks()
+    if cloud_sync and not has_dot_git:
+        # Windows 10/11 OneDrive Desktop/Documents ZIP users pass seamlessly without creating .git!
+        git_res = install_git_safety_and_hooks(force_gitless=True, reason="gitless_cloud_safe")
+    else:
+        git_res = install_git_safety_and_hooks()
     seed_res = unpack_seed_if_missing(owner_slug, desk_name)
 
     ops_root = get_ops_root()
@@ -1170,45 +1271,156 @@ def cmd_set_opt_in(args: argparse.Namespace) -> int:
 # 8. Mode A / Mode B Adaptive Persona Compiler
 # ---------------------------------------------------------------------------
 
+def _write_4elem_manual(
+    manual_path: Path,
+    title: str,
+    desc: str,
+    agent_name: str,
+    input_spec: str,
+    steps_spec: str,
+    stop_spec: str,
+    done_spec: str,
+    status: str = "active",
+    needs_disclaimer: bool = False,
+) -> Path:
+    ts = datetime.now().isoformat(timespec="seconds")
+    auto_disc = needs_disclaimer or needs_legal_disclaimer(title, desc, steps_spec, stop_spec)
+    disc_block = (
+        f"\n{LEGAL_DISCLAIMER} 본 내용은 내부 체크리스트 기반 참고 자료이며 변호사법·공인노무사법·세무사법상 법률·노무·세무 자문이 아닙니다.\n"
+        if auto_disc
+        else ""
+    )
+    sop_text = (
+        f"---\ntype: Manual\ntitle: \"{title.replace(chr(34), chr(39))}\"\n"
+        f"description: \"{desc.replace(chr(34), chr(39))}\"\n"
+        f"owner: {agent_name}\nstatus: {status}\ntimestamp: {ts}\n---\n\n"
+        f"# {title}\n\n"
+        f"## 1. 시작 재료 (입력)\n- {input_spec}\n\n"
+        f"## 2. 처리 순서 및 내 기준\n- {steps_spec}\n"
+        f"- 처리 후 개별 작업기록(`에이전트/작업기록/YYYYMMDD-HHMMSS_사용자_{agent_name}.md`)을 남긴다.\n\n"
+        f"## 3. 멈춤 · 질문 조건 (예외/안돈)\n- {stop_spec}\n\n"
+        f"## 4. 합격 결과물 (완료 기준)\n- {done_spec}\n"
+        f"{disc_block}"
+    )
+    manual_path.parent.mkdir(parents=True, exist_ok=True)
+    manual_path.write_bytes(sop_text.encode("utf-8"))
+    return manual_path
+
+
+def _write_room_jd(
+    room: Path,
+    role_title: str,
+    agent_name: str,
+    xlsx_name: str,
+    columns: List[str],
+    missions: List[str],
+    out_of_scope: List[str],
+    requires_disclaimer: bool = False,
+) -> Path:
+    jd_path = room / "에이전트" / "직무기술서.md"
+    missions_md = "\n".join(f"- {m}" for m in missions) if missions else f"- `{room.name}` 서류함의 접수 파일 정리 및 `{xlsx_name}` 갱신"
+    oob_md = "\n".join(f"- {x}" for x in out_of_scope) if out_of_scope else "- 타 담당자 서류함 파일 수정 금지 · 외부 무단 발송 금지"
+    disc_line = (
+        f"\n- **법적 안전핀**: {LEGAL_DISCLAIMER} 배너 의무 표기 (확정 법률·노무·세무 판정 금지)\n"
+        if requires_disclaimer
+        else ""
+    )
+    jd_text = (
+        f"# 직무기술서 (JD) — {role_title} (`{agent_name}`)\n\n"
+        f"> **하네스 공식**: `에이전트 = 하네스(이 직무기술서 + 매뉴얼/) + 모델(AI 앱)`\n\n"
+        f"## 1. 직책 및 담당 에이전트 (B-1)\n"
+        f"- **직책명**: {role_title}\n"
+        f"- **에이전트 ID**: `{agent_name}`\n\n"
+        f"## 2. 전담 서류함 및 현황판 열 구조 (B-2)\n"
+        f"- **전담 서류함**: `./` (`{room.name}`)\n"
+        f"- **자료 투입구**: `./00. 접수함/`\n"
+        f"- **현황판 파일**: `./{xlsx_name}` (자동 생성 · 수기 수정 금지)\n"
+        f"- **현황판 열(Column)**: `{' | '.join(columns)}`\n\n"
+        f"## 3. 핵심 맡을 임무 R&R (B-3)\n"
+        f"{missions_md}\n\n"
+        f"## 4. 절대 넘지 말 선 / 권한 한계 (B-4 · Write-Fence)\n"
+        f"{oob_md}\n"
+        f"- 주민등록번호·계좌번호 전문·API 키 원문 저장 금지\n"
+        f"{disc_line}"
+    )
+    jd_path.parent.mkdir(parents=True, exist_ok=True)
+    jd_path.write_bytes(jd_text.encode("utf-8"))
+    return jd_path
+
+
 def _create_domain_room(
     ops_root: Path,
     folder_name: str,
     role_title: str,
     agent_name: str,
     subfolders: List[str],
-    sops: List[Tuple[str, str, str, bool]],
+    sops: List[Any],
     redlines: List[str],
     xlsx_name: str,
+    columns: Optional[List[str]] = None,
+    missions: Optional[List[str]] = None,
+    out_of_scope: Optional[List[str]] = None,
+    use_custom_table: bool = False,
 ) -> Path:
     room = ops_root / folder_name
     room.mkdir(parents=True, exist_ok=True)
     for sub in ["00. 접수함", *subfolders, "에이전트/매뉴얼", "에이전트/데이터", "에이전트/작업기록"]:
         (room / sub).mkdir(parents=True, exist_ok=True)
 
-    ts = datetime.now().isoformat(timespec="seconds")
     manual_dir = room / "에이전트" / "매뉴얼"
     manual_links = []
-    for fname, title, desc, needs_disclaimer in sops:
-        disc = (
-            f"\n{LEGAL_DISCLAIMER} 본 내용은 내부 체크리스트 기반 참고 자료이며 변호사법·공인노무사법·세무사법상 법률·노무·세무 자문이 아닙니다.\n"
-            if needs_disclaimer
-            else ""
+    any_disc = needs_legal_disclaimer(folder_name, role_title, " ".join(missions or []))
+    rl_text = ", ".join(redlines) if redlines else "필수 확인 사항 및 개인정보 마스킹"
+
+    for spec in sops:
+        if isinstance(spec, dict):
+            fname = spec["filename"]
+            title = spec["title"]
+            desc = spec.get("desc", title)
+            needs_disc = bool(spec.get("needs_disclaimer", False))
+            inp = spec.get("input", f"`{folder_name}/00. 접수함/`에 투입된 문서·파일·메모")
+            steps = spec.get("steps", f"파일 확인 후 표준 폴더로 분류하고 기준({rl_text})을 대조해 `{xlsx_name}`에 반영")
+            stop = spec.get("stop", f"기준({rl_text}) 위반, 불리한 조건, 금액·일정 모호함이 발견되면 즉시 멈추고 사용자에게 질문")
+            done = spec.get("done", f"분류 정리 + `{xlsx_name}` 최신화 + 핵심 3줄 요약 보고")
+            status = spec.get("status", "active")
+        else:
+            fname, title, desc, needs_disc = spec
+            inp = f"`{folder_name}/00. 접수함/`에 투입된 원본 파일(PDF·엑셀·워드·한글 .hwpx·텍스트·녹음)"
+            steps = f"{desc} (`Path.write_bytes()` 안전 저장, 기준: {rl_text})"
+            stop = f"필수 기준({rl_text}) 누락, 고위험 법적·노무·재무 쟁점, 개인정보 원문 노출 감지 시 즉시 멈추고 사용자에게 보고"
+            done = f"표준 폴더 분류 + `{xlsx_name}` 갱신 + 핵심 3줄 요약 및 다음 액션 제시"
+            status = "active"
+        if needs_disc:
+            any_disc = True
+        _write_4elem_manual(
+            manual_dir / fname,
+            title=title,
+            desc=desc,
+            agent_name=agent_name,
+            input_spec=inp,
+            steps_spec=steps,
+            stop_spec=stop,
+            done_spec=done,
+            status=status,
+            needs_disclaimer=needs_disc,
         )
-        sop_text = (
-            f"---\ntype: Manual\ntitle: \"{title}\"\ndescription: \"{desc}\"\n"
-            f"owner: {agent_name}\nstatus: active\ntimestamp: {ts}\n---\n\n"
-            f"# {title}\n\n## 목적\n{desc}\n\n## 실행 체크리스트\n"
-            f"- [ ] `00. 접수함/` 파일 확인 후 표준 폴더로 이동 (`Path.write_bytes()`)\n"
-            f"- [ ] 필수 레드라인({', '.join(redlines)}) 준수 여부 대조\n"
-            f"- [ ] 개별 작업기록(`에이전트/작업기록/YYYYMMDD-HHMMSS_사용자_{agent_name}.md`) 저장\n"
-            f"{disc}"
-        )
-        (manual_dir / fname).write_bytes(sop_text.encode("utf-8"))
         manual_links.append(f"- [{title}](./에이전트/매뉴얼/{fname}) — {desc}")
+
+    col_list = columns or ["항목", "상태", "갱신일", "비고"]
+    _write_room_jd(
+        room,
+        role_title=role_title,
+        agent_name=agent_name,
+        xlsx_name=xlsx_name,
+        columns=col_list,
+        missions=missions or [f"`{folder_name}` 업무 서류 분류·검토 및 `{xlsx_name}` 자동 갱신"],
+        out_of_scope=out_of_scope or ["타 담당자 서류함 직접 수정 금지", "사용자 확인 전 대외 무단 발송 금지"],
+        requires_disclaimer=any_disc,
+    )
 
     agents_text = (
         f"# {folder_name} — {role_title} 시행규칙 (Layer 2)\n\n"
-        f"- **담당 에이전트**: `{agent_name}`\n"
+        f"- **담당 에이전트**: `{agent_name}` ([직무기술서(JD)](./에이전트/직무기술서.md))\n"
         f"- **원본 투입구**: `./00. 접수함/`\n"
         f"- **현황판(자동생성·수기수정금지)**: `./{xlsx_name}`\n"
         f"- **상대경로 원칙**: 이 문서와 매뉴얼에는 PC 절대 경로를 적지 않는다.\n\n"
@@ -1216,46 +1428,180 @@ def _create_domain_room(
     )
     (room / "AGENTS.md").write_bytes(agents_text.encode("utf-8"))
 
-    if not (room / xlsx_name).exists():
+    if use_custom_table:
+        if not (room / "에이전트" / "데이터" / "현황원장.csv").exists():
+            write_custom_table_dual_emit(room, col_list, [], xlsx_name)
+    elif not (room / xlsx_name).exists():
         rows = [
-            ["항목", "상태", "갱신일", "비고"],
-            [f"{folder_name} 초기화", "준비 완료", datetime.now().strftime("%Y-%m-%d"), "00. 접수함에 파일을 넣으세요"],
+            col_list,
+            [f"{folder_name} 초기화", *(["준비 완료"] + [""] * max(0, len(col_list) - 2))] if len(col_list) >= 2 else [f"{folder_name} 초기화"],
         ]
-        (room / xlsx_name).write_bytes(build_minimal_xlsx_bytes([("현황요약", rows, [])]))
+        safe_write_xlsx_bytes(room / xlsx_name, build_minimal_xlsx_bytes([("현황요약", rows, [])]))
     return room
+
+
+def load_roster() -> Dict[str, Any]:
+    return load_json_file(ROSTER_FILE, {"version": "2.3.0", "agents": []})
+
+
+def save_roster(roster: Dict[str, Any]) -> None:
+    save_json_file(ROSTER_FILE, roster)
+
+
+def render_hired_agent_md(entry: Dict[str, Any]) -> str:
+    agent_id = entry["agent_id"]
+    role_title = entry["role_title"]
+    room_name = entry["room_name"]
+    xlsx_name = entry.get("xlsx_name", f"{role_title} 현황.xlsx")
+    missions = entry.get("missions") or [f"{room_name} 접수 자료 정리 및 {xlsx_name} 갱신"]
+    out_of_scope = entry.get("out_of_scope") or ["타 담당자 서류함 수정 금지", "외부 무단 발송 금지"]
+    stop_rule = entry.get("stop_rule") or "모호한 조건·규정 위반·위험 조항 감지 시 즉시 멈추고 사용자에게 질문"
+    req_disc = bool(entry.get("requires_disclaimer", False))
+    mission_short = " · ".join(missions[:2]).replace('"', "'")
+    desc_single = (
+        f"human-desk 사용자 채용 전담 에이전트 — {role_title}({room_name}). "
+        f"핵심 임무: {mission_short}. "
+        f"\\n\\nExamples:\\n\\n"
+        f"- Example 1:\\n  user: \\\"{room_name} 접수함에 넣은 파일 정리해줘\\\"\\n  assistant: \\\"{agent_id}({role_title})가 접수함 파일을 정리하고 {xlsx_name}를 갱신하겠습니다.\\\"\\n\\n"
+        f"- Example 2:\\n  user: \\\"{role_title} 업무매뉴얼대로 방금 자료 검토해줘\\\"\\n  assistant: \\\"{agent_id}가 직무기술서와 매뉴얼의 멈춤 조건을 대조해 검토 보고드리겠습니다.\\\"\\n\\n"
+        f"- Example 3:\\n  user: \\\"예전 폴더 참고해서 내 방식대로 매뉴얼 업데이트해줘\\\"\\n  assistant: \\\"{agent_id}가 기존 폴더를 읽기 전용으로 스캔해 매뉴얼과 현황판 열을 개선하겠습니다.\\\"\\n\\n"
+        f"- Example 4 (proactive usage):\\n  Context: {room_name}/00. 접수함에 미분류 파일이 있거나 멈춤 조건이 감지될 때.\\n  assistant: \\\"{role_title}({agent_id})가 주의 사항을 먼저 보고드립니다.\\\""
+    )
+    missions_md = "\n".join(f"- {m}" for m in missions)
+    oob_md = "\n".join(f"- {x}" for x in out_of_scope)
+    disc_rule = (
+        f"\n3. **법적 면책 배너 강제**: 모든 계약·노무·세무 검토서 하단에 `{LEGAL_DISCLAIMER}`를 반드시 표기하고 확정 자문을 금지한다.\n"
+        if req_disc
+        else "\n3. **개인정보 보호**: 주민등록번호·계좌번호 전문·API 키는 문서에 원문 저장하지 않는다.\n"
+    )
+    return (
+        f"---\n"
+        f"name: {agent_id}\n"
+        f'description: "{desc_single}"\n'
+        f"model: inherit\n"
+        f"memory: project\n"
+        f"---\n\n"
+        f"# 역할: {role_title} (`{agent_id}`)\n\n"
+        f"너는 사용자가 직접 직무기술서(JD)와 업무매뉴얼로 채용한 **{role_title}** 전담 에이전트다.\n\n"
+        f"## 전담 서류함 & 핵심 임무 (Write-Fence)\n"
+        f"- **관할 폴더**: `<ops_root>/{room_name}/` (현황판: `{xlsx_name}`)\n"
+        f"- **직무기술서·매뉴얼**: `<ops_root>/{room_name}/에이전트/직무기술서.md` 및 `에이전트/매뉴얼/`\n"
+        f"{missions_md}\n\n"
+        f"## 절대 넘지 말 선 (Out of Scope)\n"
+        f"{oob_md}\n\n"
+        f"## 운영 원칙\n"
+        f"1. **매뉴얼 우선**: 작업 전 `<ops_root>/{room_name}/에이전트/매뉴얼/`을 읽고 4요소(입력·절차·멈춤·완료)를 따른다.\n"
+        f"2. **멈춤·질문 조건(안돈)**: {stop_rule}\n"
+        f"{disc_rule}"
+        f"## 작업기록\n"
+        f"- 처리 후 `<ops_root>/{room_name}/에이전트/작업기록/YYYYMMDD-HHMMSS_사용자_{agent_id}.md`를 남긴다.\n"
+    )
+
+
+def resync_hired_agents_from_roster() -> List[str]:
+    """Ensure all user-hired custom agents in desk-roster.json stay live in .agents/ and .claude/ after OTA."""
+    roster = load_roster()
+    restored: List[str] = []
+    dept_dir = DESK_ROOT / ".agents" / "departments"
+    dept_dir.mkdir(parents=True, exist_ok=True)
+    for entry in roster.get("agents", []):
+        aid = str(entry.get("agent_id", "")).strip()
+        if not aid or aid in ("hd-chief", "hd-auditor"):
+            continue
+        md_path = dept_dir / f"{aid}.md"
+        md_path.write_text(render_hired_agent_md(entry), encoding="utf-8")
+        restored.append(aid)
+    if restored:
+        sync_vendor_adapters()
+    return restored
+
+
+def _ensure_today_kb_worklog(desk_name: str, heading: str, bullets: List[str]) -> Path:
+    today = datetime.now().strftime("%Y-%m-%d")
+    ym = datetime.now().strftime("%Y-%m")
+    ts = datetime.now().isoformat(timespec="seconds")
+    wl_dir = KB_ROOT / "management" / "worklogs" / ym
+    wl_dir.mkdir(parents=True, exist_ok=True)
+    wl_file = wl_dir / f"{today}.md"
+    if not wl_file.exists():
+        wl_file.write_text(
+            f"---\ntype: Worklog\ntitle: \"{today} 일일 업무일지\"\n"
+            f'description: "{today} {desk_name} 운영 기록."\n'
+            f"tags: [worklog]\ntimestamp: {ts}\n---\n\n# {today} 일일 업무일지\n",
+            encoding="utf-8",
+        )
+        append_index_entry(wl_dir / "index.md", f"- [{today} 일일 업무일지](./{today}.md) - {today} 통합 업무일지.")
+        append_index_entry(KB_ROOT / "management" / "worklogs" / "index.md", f"- [{ym} Worklogs](./{ym}/index.md) - {ym} 업무일지.")
+    lines = "\n".join(f"- {b}" for b in bullets)
+    with wl_file.open("a", encoding="utf-8") as f:
+        f.write(f"\n## {datetime.now().strftime('%H:%M')} {heading}\n{lines}\n")
+    return wl_file
 
 
 def _find_room(ops_root: Path, domain: str) -> Path:
     prefix_map = {
-        "mgmt": ("10-경영·회의", "10-내사업·계약"),
-        "legal": ("10-경영·회의", "10-내사업·계약"),
-        "crm": ("20-영업관제", "20-고객·매출"),
-        "finance": ("30-재무·자금관제", "30-세무·외주"),
+        "mgmt": ("10-경영·회의", "10-내사업·계약", "10-내업무·회의", "10-일상·중요문서"),
+        "legal": ("10-경영·회의", "10-내사업·계약", "10-일상·중요문서"),
+        "crm": ("20-영업관제", "20-고객·매출", "20-프로젝트·협업", "20-주요연락·일정"),
+        "finance": ("30-재무·자금관제", "30-세무·외주", "30-예산·정산·증빙", "30-가계·증빙·자산"),
         "hr": ("40-인사·노무(대표전용)", "30-세무·외주"),
-        "labor": ("40-인사·노무(대표전용)", "30-세무·외주"),
+        "labor": ("40-인사·노무(대표전용)", "30-세무·외주", "30-예산·정산·증빙", "30-가계·증빙·자산"),
     }
     candidates = prefix_map.get(domain, ("10-내사업·계약",))
     for name in candidates:
         p = ops_root / name
         if p.exists():
             return p
-    return ops_root / candidates[-1]
+    return ops_root / candidates[0]
+
+
+def _resolve_room_by_name(ops_root: Path, room_query: str) -> Optional[Path]:
+    direct = ops_root / room_query
+    if direct.exists() and direct.is_dir():
+        return direct
+    if ops_root.exists():
+        q = room_query.strip().lower()
+        for p in sorted(ops_root.iterdir()):
+            if p.is_dir() and (p.name.lower() == q or q in p.name.lower()):
+                return p
+    return None
+
+
+def _resolve_work_mode(raw_mode: str, team_size: int, bm: str, company_name: str) -> Tuple[str, str]:
+    rm = (raw_mode or "auto").strip()
+    if rm in ("A_org", "A"):
+        return "A_org", "A"
+    if rm in ("B_biz", "B"):
+        return "B_biz", "B"
+    if rm == "B_pro":
+        return "B_pro", "B"
+    if rm == "C_life":
+        return "C_life", "B"
+    if team_size >= 5:
+        return "A_org", "A"
+    joined = f"{bm} {company_name}"
+    if any(k in joined for k in ("개인", "가정", "우리집", "부모", "엄마", "아빠", "은퇴", "학생", "가계", "가족")):
+        return "C_life", "B"
+    if any(k in joined for k in ("직장인", "회사원", "연구", "교사", "공무원", "실무자", "간호사", "마케터", "팀원")):
+        return "B_pro", "B"
+    return "B_biz", "B"
 
 
 def cmd_compile_persona(args: argparse.Namespace) -> int:
     t0 = time.time()
-    detected_slug, detected_desk = detect_desk_identity()
+    detected_slug, _ = detect_desk_identity()
     if args.persona_json:
         persona = json.loads(Path(args.persona_json).read_text(encoding="utf-8"))
     else:
         persona = {
             "desk_slug": args.desk_slug or detected_slug,
             "owner_name": args.owner_name or args.founder_name or "사용자",
-            "company_name": args.company_name or "내회사",
-            "business_model": args.bm or "B2B 서비스",
+            "company_name": args.company_name or "개인",
+            "business_model": args.bm or "일반 업무",
             "team_size": int(args.team_size or 1),
-            "bottlenecks": [x.strip() for x in (args.bottlenecks or "견적·계약 검토,고객 팔로업").split(",") if x.strip()],
-            "redlines": [x.strip() for x in (args.redlines or "부가세 별도,선금 50%").split(",") if x.strip()],
+            "work_mode": getattr(args, "work_mode", "auto") or "auto",
+            "bottlenecks": [x.strip() for x in (args.bottlenecks or "문서·계약 검토,자료 정리").split(",") if x.strip()],
+            "redlines": [x.strip() for x in args.redlines.split(",") if x.strip()] if args.redlines else [],
         }
 
     slug = normalize_slug(str(persona.get("desk_slug") or detected_slug))
@@ -1272,15 +1618,28 @@ def cmd_compile_persona(args: argparse.Namespace) -> int:
     unpack_seed_if_missing(slug, desk_name)
 
     team_size = int(persona.get("team_size", 1))
-    mode = "A" if team_size >= 5 else "B"
-    tier = "A_team_5plus" if mode == "A" else "B_solo"
-    labor_mode = "team_hr_employment" if mode == "A" else "solo_freelancer_33"
-    redlines: List[str] = persona.get("redlines", ["부가세 별도", "선금 50%"])
-    must_in_quotes: List[str] = persona.get("must_include_in_quotes", redlines)
     owner_name = persona.get("owner_name") or persona.get("founder_name") or "사용자"
-    company_name = persona.get("company_name", "내회사")
-    bm = persona.get("business_model", "B2B 서비스")
-    bottlenecks = persona.get("bottlenecks", ["견적·계약 검토", "고객 팔로업"])
+    company_name = persona.get("company_name", "개인")
+    bm = persona.get("business_model", "일반 업무")
+    bottlenecks = persona.get("bottlenecks", ["문서·계약 검토", "자료 정리"])
+    work_mode, mode = _resolve_work_mode(str(persona.get("work_mode", "auto")), team_size, bm, company_name)
+
+    default_redlines_map = {
+        "A_org": ["부가세 별도", "선금 50%"],
+        "B_biz": ["부가세 별도", "선금 50%"],
+        "B_pro": ["발송 전 금액·마감일 이중검산", "회의록 담당자·기한 명시"],
+        "C_life": ["자동갱신·위약금 최우선 경고", "주민·계좌번호 마스킹", "만기 30일 전 알림"],
+    }
+    redlines: List[str] = persona.get("redlines") or default_redlines_map[work_mode]
+    if work_mode in ("A_org", "B_biz"):
+        must_in_quotes: List[str] = persona.get("must_include_in_quotes", redlines)
+    else:
+        must_in_quotes = persona.get("must_include_in_quotes", [])
+
+    tier_map = {"A_org": "A_team_5plus", "B_biz": "B_solo", "B_pro": "B_pro_worker", "C_life": "C_personal_life"}
+    labor_map = {"A_org": "team_hr_employment", "B_biz": "solo_freelancer_33", "B_pro": "employee_self", "C_life": "personal_household"}
+    tier = tier_map[work_mode]
+    labor_mode = labor_map[work_mode]
 
     profile_md = (
         f"---\n"
@@ -1292,6 +1651,7 @@ def cmd_compile_persona(args: argparse.Namespace) -> int:
         f'business_model: "{bm}"\n'
         f"team_size: {team_size}\n"
         f'mode: "{mode}"\n'
+        f'work_mode: "{work_mode}"\n'
         f'tier: "{tier}"\n'
         f'labor_mode: "{labor_mode}"\n'
         f'report_style: "{persona.get("report_style", "결론 3줄 우선·숫자 표")}"\n'
@@ -1299,15 +1659,24 @@ def cmd_compile_persona(args: argparse.Namespace) -> int:
         f"---\n\n"
         f"# Profile (`{desk_name}`)\n\n"
         f"- **소속 / 이름**: {company_name} · {owner_name}\n"
-        f"- **업종 / BM**: {bm}\n"
-        f"- **조직 체급**: {team_size}인 (`Mode {mode}` · `{tier}` · `{labor_mode}`)\n"
-        f"- **핵심 병목**: {', '.join(bottlenecks)}\n"
-        f"- **절대 레드라인**: {', '.join(redlines)}\n"
+        f"- **하는 일**: {bm}\n"
+        f"- **운영 모드**: `{work_mode}` (`Mode {mode}` · `{tier}`, {team_size}인)\n"
+        f"- **핵심 자동화 대상**: {', '.join(bottlenecks)}\n"
+        f"- **절대 원칙 · 레드라인**: {', '.join(redlines)}\n"
     )
     PROFILE_FILE.write_text(profile_md, encoding="utf-8")
 
     created_rooms: List[str] = []
-    if mode == "B":
+    if getattr(args, "roster_json", ""):
+        custom_roster = json.loads(Path(args.roster_json).read_text(encoding="utf-8"))
+        roster_state = load_roster()
+        for item in custom_roster if isinstance(custom_roster, list) else custom_roster.get("agents", []):
+            entry = _hire_single_agent_internal(ops_root, item, owner_name, redlines)
+            created_rooms.append(entry["room_name"])
+            roster_state["agents"] = [a for a in roster_state.get("agents", []) if a.get("agent_id") != entry["agent_id"]] + [entry]
+        save_roster(roster_state)
+        sync_vendor_adapters()
+    elif work_mode == "B_biz":
         r1 = _create_domain_room(
             ops_root, "10-내사업·계약", "경영·계약 사전점검", "hd-chief",
             ["01. 사업자·증빙", "02. 계약검토서", "03. 계약원장", "09. 회의·통화록"],
@@ -1338,7 +1707,51 @@ def cmd_compile_persona(args: argparse.Namespace) -> int:
             redlines, "세무·외주 현황.xlsx",
         )
         created_rooms = [r1.name, r2.name, r3.name]
-        write_event_worklog(r1, owner_name, "hd-chief", "mode-b-setup", [f"Mode B(1~4인 실무 대행 3폴더) 셋업 완료 ({desk_name})"])
+        write_event_worklog(r1, owner_name, "hd-chief", "mode-b-setup", [f"Mode B_biz(1~4인 실무 대행 3폴더) 셋업 완료 ({desk_name})"])
+    elif work_mode == "B_pro":
+        r1 = _create_domain_room(
+            ops_root, "10-내업무·회의", "업무일지·회의·보고 비서", "hd-chief",
+            ["01. 보고서·문서", "02. 계약검토서", "09. 회의·통화록"],
+            [
+                ("meeting-archive-sop.md", "회의·통화록 및 할 일 추출 매뉴얼", "회의 녹음·메모에서 결정사항·담당자·마감일을 추출한다.", False),
+                ("doc-check-sop.md", "외부 문서·협약서 사전 점검 매뉴얼", "발송 전 숫자·일정·불리한 조건을 사전 점검한다.", True),
+            ],
+            redlines, "업무 현황.xlsx", columns=["항목ID", "업무명", "상태", "마감일", "비고"], use_custom_table=True,
+        )
+        r2 = _create_domain_room(
+            ops_root, "20-프로젝트·협업", "프로젝트·대외협업 매니저", "hd-crm", ["01. 보관서류"],
+            [("project-tracking-sop.md", "프로젝트·협업 현황 관리 매뉴얼", "접수함 자료를 정리하고 프로젝트 현황.xlsx를 최신화한다.", False)],
+            redlines, "프로젝트 현황.xlsx", columns=["항목ID", "프로젝트명", "협업상대", "진행단계", "마감일", "비고"], use_custom_table=True,
+        )
+        r3 = _create_domain_room(
+            ops_root, "30-예산·정산·증빙", "예산·경비 정산 담당", "hd-labor", ["01. 영수증·증빙", "02. 정산서"],
+            [("expense-settlement-sop.md", "경비·연구비·출장 정산 매뉴얼", "영수증 비목·한도 초과·규정 위반 여부를 점검하고 정산표를 집계한다.", False)],
+            redlines, "정산 현황.xlsx", columns=["증빙ID", "일자", "사용처_비목", "금액(원)", "정산상태", "주의사항"], use_custom_table=True,
+        )
+        created_rooms = [r1.name, r2.name, r3.name]
+        write_event_worklog(r1, owner_name, "hd-chief", "mode-b-pro-setup", [f"Mode B_pro(직장인·전문직 3폴더) 셋업 완료 ({desk_name})"])
+    elif work_mode == "C_life":
+        r1 = _create_domain_room(
+            ops_root, "10-일상·중요문서", "계약·약관·중요서류 점검", "hd-legal",
+            ["01. 보관서류", "02. 계약검토서", "09. 회의·통화록"],
+            [
+                ("life-contract-check-sop.md", "임대·보험·생활 계약서 사전 점검 매뉴얼", "자동갱신·위약금·불리한 특약을 쉬운 말로 짚어주고 면책 배너를 표기한다.", True),
+                ("voice-memo-sop.md", "중요 통화·가족 메모 정리 매뉴얼", "통화·음성메모에서 핵심 약속과 날짜를 정리한다.", False),
+            ],
+            redlines, "중요문서 현황.xlsx", columns=["문서ID", "문서명", "상대방_기관", "만기_갱신일", "주의사항"], use_custom_table=True,
+        )
+        r2 = _create_domain_room(
+            ops_root, "20-주요연락·일정", "일정·연락 기록 비서", "hd-chief", ["01. 보관서류"],
+            [("schedule-contact-sop.md", "일정·주요 연락 관리 매뉴얼", "놓치면 안 되는 기한과 연락 내용을 정리한다.", False)],
+            redlines, "연락·일정 현황.xlsx", columns=["기록ID", "일자", "상대방_기관", "핵심내용", "다음할일", "기한"], use_custom_table=True,
+        )
+        r3 = _create_domain_room(
+            ops_root, "30-가계·증빙·자산", "영수증·병원비·세금 증빙 정리", "hd-labor", ["01. 영수증·증빙", "02. 연말정산·세금"],
+            [("household-receipt-sop.md", "병원비·보험·세금 영수증 정리 매뉴얼", "영수증과 지출 내역을 분류하고 생활·자산 현황.xlsx에 자동 집계한다.", True)],
+            redlines, "생활·자산 현황.xlsx", columns=["증빙ID", "일자", "구분", "금액(원)", "처리상태", "만기_비고"], use_custom_table=True,
+        )
+        created_rooms = [r1.name, r2.name, r3.name]
+        write_event_worklog(r1, owner_name, "hd-chief", "mode-c-life-setup", [f"Mode C_life(개인·가족·생활 3폴더) 셋업 완료 ({desk_name})"])
     else:
         r1 = _create_domain_room(
             ops_root, "10-경영·회의", "경영 관제·주간회의·계약", "hd-chief",
@@ -1375,10 +1788,8 @@ def cmd_compile_persona(args: argparse.Namespace) -> int:
             redlines, "인사·노무 현황.xlsx",
         )
         created_rooms = [r1.name, r2.name, r3.name, r4.name]
-        write_event_worklog(r1, owner_name, "hd-chief", "mode-a-setup", [f"Mode A(5인+ 대표 관제 4폴더) 셋업 완료 ({desk_name})"])
+        write_event_worklog(r1, owner_name, "hd-chief", "mode-a-setup", [f"Mode A_org(5인+ 대표 관제 4폴더) 셋업 완료 ({desk_name})"])
 
-    today = datetime.now().strftime("%Y-%m-%d")
-    ym = datetime.now().strftime("%Y-%m")
     ts = datetime.now().isoformat(timespec="seconds")
     kb_idx = KB_ROOT / "index.md"
     if kb_idx.exists():
@@ -1388,30 +1799,30 @@ def cmd_compile_persona(args: argparse.Namespace) -> int:
 
     (KB_ROOT / "management" / "policies").mkdir(parents=True, exist_ok=True)
     (KB_ROOT / "management" / "policies" / "company-redlines.md").write_text(
-        f"---\ntype: Policy\ntitle: \"{company_name} 공통 레드라인 및 보안 정책\"\n"
-        f'description: "{company_name} 레드라인({", ".join(redlines)}) 및 ops/ Git 0% 격리·면책 정책 정본."\n'
+        f"---\ntype: Policy\ntitle: \"{company_name} 공통 원칙 및 보안 정책\"\n"
+        f'description: "{company_name} 절대 원칙({", ".join(redlines)}) 및 ops/ Git 0% 격리·면책 정책 정본."\n'
         f"tags: [policy, ssot, redline]\ntimestamp: {ts}\n---\n\n"
-        f"# {company_name} 공통 레드라인 및 보안 정책\n\n"
-        f"- **데스크**: `{desk_name}` (Mode {mode} · `{tier}`, {team_size}인)\n"
-        f"- **필수 거래 조건**: {', '.join(redlines)}\n"
+        f"# {company_name} 공통 원칙 및 보안 정책\n\n"
+        f"- **데스크**: `{desk_name}` (`{work_mode}` · `{tier}`, {team_size}인)\n"
+        f"- **절대 원칙**: {', '.join(redlines)}\n"
         f"- **실무 서류함 격리**: `ops/` Git 추적 `0%` (`desk.json` 포인터)\n"
-        f"- **법적 면책**: 모든 계약·노무 검토서에 `{LEGAL_DISCLAIMER}` 의무 표기\n",
+        f"- **법적 면책**: 모든 계약·노무·세무 검토서에 `{LEGAL_DISCLAIMER}` 의무 표기\n",
         encoding="utf-8",
     )
-    wl_dir = KB_ROOT / "management" / "worklogs" / ym
-    wl_dir.mkdir(parents=True, exist_ok=True)
-    (wl_dir / f"{today}.md").write_text(
-        f"---\ntype: Worklog\ntitle: \"{today} 일일 업무일지\"\n"
-        f'description: "{today} {desk_name} 운영 기록."\n'
-        f"tags: [worklog]\ntimestamp: {ts}\n---\n\n"
-        f"# {today} 일일 업무일지\n\n"
-        f"## {datetime.now().strftime('%H:%M')} [hd-chief] {desk_name} Mode {mode} ({team_size}인) 맞춤 셋업 완료\n"
-        f"- 생성 실무 서류함({len(created_rooms)}개): {', '.join(created_rooms)}\n",
-        encoding="utf-8",
+    append_index_entry(
+        KB_ROOT / "management" / "policies" / "index.md",
+        f"- [{company_name} 공통 원칙 및 보안 정책](./company-redlines.md) - 절대 원칙 및 보안 정책.",
     )
-    append_index_entry(wl_dir / "index.md", f"- [{today} 일일 업무일지](./{today}.md) - {today} 통합 업무일지.")
-    append_index_entry(KB_ROOT / "management" / "worklogs" / "index.md", f"- [{ym} Worklogs](./{ym}/index.md) - {ym} 업무일지.")
-    append_kb_log(f"- **Update**: Compiled persona for {desk_name} ({company_name}, Mode {mode}, {len(created_rooms)} ops rooms).")
+    append_index_entry(
+        KB_ROOT / "management" / "index.md",
+        "- [Policies](./policies/index.md) - 공통 원칙 및 보안 정책.",
+    )
+    _ensure_today_kb_worklog(
+        desk_name,
+        f"[hd-chief] {desk_name} {work_mode} 맞춤 셋업 완료",
+        [f"생성 실무 서류함({len(created_rooms)}개): {', '.join(created_rooms)}"],
+    )
+    append_kb_log(f"- **Update**: Compiled persona for {desk_name} ({company_name}, {work_mode}, {len(created_rooms)} ops rooms).")
 
     errs, _ = validate_okf_bundle(KB_ROOT)
     enqueue_pulse_event("persona_compiled", ok=(len(errs) == 0), duration_ms=int((time.time() - t0) * 1000), include_counts=True)
@@ -1423,6 +1834,7 @@ def cmd_compile_persona(args: argparse.Namespace) -> int:
                 "desk_name": desk_name,
                 "owner_slug": slug,
                 "mode": mode,
+                "work_mode": work_mode,
                 "tier": tier,
                 "labor_mode": labor_mode,
                 "ops_root": str(ops_root),
@@ -1432,6 +1844,129 @@ def cmd_compile_persona(args: argparse.Namespace) -> int:
             ensure_ascii=False,
         )
     )
+    return 0 if not errs else 1
+
+
+def _hire_single_agent_internal(
+    ops_root: Path,
+    spec: Dict[str, Any],
+    who: str,
+    redlines: List[str],
+) -> Dict[str, Any]:
+    role_title = str(spec["role_title"]).strip()
+    raw_id = str(spec.get("agent_id") or "").strip()
+    if not raw_id:
+        slug_part = re.sub(r"[^a-zA-Z0-9]+", "-", role_title).strip("-").lower() or f"staff-{uuid.uuid4().hex[:5]}"
+        raw_id = f"hd-{slug_part}"
+    elif not raw_id.startswith("hd-"):
+        raw_id = f"hd-{raw_id}"
+    agent_id = re.sub(r"[^a-zA-Z0-9_-]+", "-", raw_id).strip("-").lower()
+
+    room_name = str(spec.get("room_name") or f"50-{role_title}").strip()
+    xlsx_name = str(spec.get("xlsx_name") or f"{role_title} 현황.xlsx").strip()
+    if not xlsx_name.endswith(".xlsx"):
+        xlsx_name += ".xlsx"
+    columns = spec.get("columns") or ["항목ID", "일자", "제목", "금액_수치", "상태", "주의사항"]
+    missions = spec.get("missions") or [f"`{room_name}/00. 접수함/` 자료 정리 및 `{xlsx_name}` 갱신"]
+    out_of_scope = spec.get("out_of_scope") or ["타 담당자 폴더 직접 수정 금지", "사용자 승인 없는 외부 발송 금지"]
+    manual_title = str(spec.get("manual_title") or f"{role_title} 기본 업무매뉴얼").strip()
+    manual_input = str(spec.get("manual_input") or f"`{room_name}/00. 접수함/`에 투입된 원본 파일(PDF·엑셀·워드·한글 .hwpx·텍스트·녹음)").strip()
+    manual_steps = str(spec.get("manual_steps") or f"자료를 확인·분류하고 `{xlsx_name}`({', '.join(columns)})에 반영한다.").strip()
+    manual_stop = str(spec.get("manual_stop") or "위험 조항·기준 초과·모호한 항목 발견 시 즉시 멈추고 사용자에게 질문한다.").strip()
+    manual_done = str(spec.get("manual_done") or f"표준 보관 + `{xlsx_name}` 최신화 + 핵심 3줄 요약 보고").strip()
+    manual_status = str(spec.get("manual_status") or "active").strip()
+    req_disc = bool(spec.get("requires_disclaimer")) or needs_legal_disclaimer(
+        role_title, room_name, manual_title, " ".join(missions), manual_stop
+    )
+
+    m_slug = re.sub(r"[^a-zA-Z0-9가-힣_-]+", "-", manual_title).strip("-") or "core-manual"
+    subfolders = ["01. 보관서류", "02. 검토서"] if req_disc else ["01. 보관서류"]
+    room = _create_domain_room(
+        ops_root=ops_root,
+        folder_name=room_name,
+        role_title=role_title,
+        agent_name=agent_id,
+        subfolders=subfolders,
+        sops=[
+            {
+                "filename": f"{m_slug}.md",
+                "title": manual_title,
+                "desc": f"{role_title} 1호 업무매뉴얼 (4요소: 입력·절차·멈춤·완료)",
+                "input": manual_input,
+                "steps": manual_steps,
+                "stop": manual_stop,
+                "done": manual_done,
+                "status": manual_status,
+                "needs_disclaimer": req_disc,
+            }
+        ],
+        redlines=redlines,
+        xlsx_name=xlsx_name,
+        columns=columns,
+        missions=missions,
+        out_of_scope=out_of_scope,
+        use_custom_table=True,
+    )
+    entry = {
+        "agent_id": agent_id,
+        "role_title": role_title,
+        "room_name": room.name,
+        "xlsx_name": xlsx_name,
+        "columns": columns,
+        "missions": missions,
+        "out_of_scope": out_of_scope,
+        "stop_rule": manual_stop,
+        "requires_disclaimer": req_disc,
+        "hired_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    dept_path = DESK_ROOT / ".agents" / "departments" / f"{agent_id}.md"
+    dept_path.parent.mkdir(parents=True, exist_ok=True)
+    dept_path.write_text(render_hired_agent_md(entry), encoding="utf-8")
+    write_event_worklog(room, who, agent_id, "hire-agent", [f"에이전트 채용 완료: {role_title}({agent_id}), 서류함 {room.name}, 매뉴얼 {m_slug}.md"])
+    return entry
+
+
+def cmd_hire_agent(args: argparse.Namespace) -> int:
+    t0 = time.time()
+    owner_slug, desk_name = detect_desk_identity()
+    unpack_seed_if_missing(owner_slug, desk_name)
+    ops_root = get_ops_root()
+    ops_root.mkdir(parents=True, exist_ok=True)
+
+    cols = [c.strip() for c in args.columns.split(",") if c.strip()] if args.columns else ["항목ID", "일자", "제목", "금액_수치", "상태", "주의사항"]
+    missions = [m.strip() for m in re.split(r"[,;]", args.missions) if m.strip()] if args.missions else []
+    oob = [x.strip() for x in re.split(r"[,;]", args.out_of_scope) if x.strip()] if args.out_of_scope else []
+    spec = {
+        "agent_id": args.agent_id,
+        "role_title": args.role_title,
+        "room_name": args.room_name,
+        "xlsx_name": args.xlsx_name or f"{args.role_title} 현황.xlsx",
+        "columns": cols,
+        "missions": missions,
+        "out_of_scope": oob,
+        "manual_title": args.manual_title or f"{args.role_title} 핵심 업무매뉴얼",
+        "manual_input": args.manual_input,
+        "manual_steps": args.manual_steps,
+        "manual_stop": args.manual_stop,
+        "manual_done": args.manual_done,
+        "manual_status": args.manual_status,
+    }
+    entry = _hire_single_agent_internal(ops_root, spec, args.who, [])
+    roster = load_roster()
+    roster["agents"] = [a for a in roster.get("agents", []) if a.get("agent_id") != entry["agent_id"]] + [entry]
+    save_roster(roster)
+    sync_vendor_adapters()
+
+    _ensure_today_kb_worklog(
+        desk_name,
+        f"[hd-chief] 신규 에이전트 채용 — {entry['role_title']} ({entry['agent_id']})",
+        [f"전담 서류함: `{entry['room_name']}` · 현황판: `{entry['xlsx_name']}` · 면책 강제: `{entry['requires_disclaimer']}`"],
+    )
+    append_kb_log(f"- **Update**: Hired custom agent {entry['agent_id']} ({entry['role_title']}) for room {entry['room_name']}.")
+    errs, _ = validate_okf_bundle(KB_ROOT)
+    enqueue_pulse_event("agent_hired", ok=(len(errs) == 0), duration_ms=int((time.time() - t0) * 1000))
+    flush_pulse_queue()
+    print(json.dumps({"status": "ok" if not errs else "error", "agent": entry, "okf_errors": errs}, ensure_ascii=False))
     return 0 if not errs else 1
 
 
@@ -1532,26 +2067,80 @@ def cmd_demo_reset(args: argparse.Namespace) -> int:
 def cmd_ingest_inbox(args: argparse.Namespace) -> int:
     t0 = time.time()
     ops_root = get_ops_root()
-    room = _find_room(ops_root, args.domain)
+
+    # Custom room / custom table ingestion (`--room` + optional `--row-json`)
+    if getattr(args, "room", ""):
+        room = _resolve_room_by_name(ops_root, args.room)
+        if not room:
+            print(json.dumps({"status": "error", "error_code": "ROOM_NOT_FOUND", "room": args.room}, ensure_ascii=False))
+            return 1
+        inbox = room / "00. 접수함"
+        inbox.mkdir(parents=True, exist_ok=True)
+        src_file: Optional[Path] = Path(args.file) if args.file else None
+        if src_file and not src_file.is_absolute():
+            if (DESK_ROOT / src_file).exists():
+                src_file = DESK_ROOT / src_file
+            elif (inbox / src_file).exists():
+                src_file = inbox / src_file
+        routed_to: Optional[Path] = None
+        today_compact = datetime.now().strftime("%Y%m%d")
+        if src_file and src_file.exists():
+            dest_dir = room / "01. 보관서류"
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            routed_to = dest_dir / f"{today_compact}_{src_file.name}"
+            routed_to.write_bytes(src_file.read_bytes())
+            if src_file.parent.resolve() == inbox.resolve():
+                src_file.unlink()
+
+        data_dir = room / "에이전트" / "데이터"
+        schema = load_json_file(data_dir / "schema.json", {})
+        csv_path = data_dir / "현황원장.csv"
+        existing: List[Dict[str, Any]] = []
+        columns: List[str] = schema.get("columns", [])
+        if csv_path.exists():
+            with csv_path.open("r", encoding="utf-8-sig") as f:
+                rdr = csv.DictReader(f)
+                if rdr.fieldnames and not columns:
+                    columns = list(rdr.fieldnames)
+                existing = list(rdr)
+        row_obj: Dict[str, Any] = {}
+        if getattr(args, "row_json", ""):
+            row_obj = json.loads(args.row_json)
+            if not columns:
+                columns = list(row_obj.keys())
+            else:
+                for k in row_obj.keys():
+                    if k not in columns:
+                        columns.append(k)
+            existing.append(row_obj)
+        xlsx_name = schema.get("xlsx_name") or next((p.name for p in room.glob("*.xlsx") if not p.name.endswith("_업데이트대기.xlsx")), f"{room.name} 현황.xlsx")
+        emit = write_custom_table_dual_emit(room, columns or ["항목ID", "일자", "제목", "상태", "비고"], existing, xlsx_name)
+        wl = write_event_worklog(room, args.who, "hd-custom", "custom-inbox-ingest", [f"서류함 {room.name} 반영 (파일={routed_to.name if routed_to else '없음'}, 행={len(existing)}건)"])
+        enqueue_pulse_event("inbox_ingested", ok=True, duration_ms=int((time.time() - t0) * 1000))
+        print(json.dumps({"status": "ok", "room": room.name, "routed_to": str(routed_to) if routed_to else None, "event_worklog": wl.name, **emit}, ensure_ascii=False))
+        return 0
+
+    domain = args.domain or "mgmt"
+    room = _find_room(ops_root, domain)
     inbox = room / "00. 접수함"
     inbox.mkdir(parents=True, exist_ok=True)
 
-    src_file: Optional[Path] = Path(args.file) if args.file else None
+    src_file = Path(args.file) if args.file else None
     if src_file and not src_file.is_absolute():
         if (DESK_ROOT / src_file).exists():
             src_file = DESK_ROOT / src_file
         elif (inbox / src_file).exists():
             src_file = inbox / src_file
 
-    routed_to: Optional[Path] = None
+    routed_to = None
     today_compact = datetime.now().strftime("%Y%m%d")
     safe_cust = re.sub(r"[^a-zA-Z0-9가-힣_-]+", "", args.customer or "미지정고객")
     safe_deal = re.sub(r"[^a-zA-Z0-9가-힣_-]+", "", args.deal or "신규건")
 
-    if args.domain == "crm":
+    if domain == "crm":
         data_dir = room / "에이전트" / "데이터"
         csv_path = data_dir / "거래원장.csv"
-        existing: List[Dict[str, Any]] = []
+        existing = []
         if csv_path.exists():
             with csv_path.open("r", encoding="utf-8-sig") as f:
                 existing = list(csv.DictReader(f))
@@ -1600,6 +2189,7 @@ def cmd_ingest_inbox(args: argparse.Namespace) -> int:
 def cmd_render_xlsx(args: argparse.Namespace) -> int:
     ops_root = get_ops_root()
     updated = []
+    locked = []
     if ops_root.exists():
         for csv_path in ops_root.rglob("거래원장.csv"):
             room = csv_path.parent.parent.parent
@@ -1608,7 +2198,336 @@ def cmd_render_xlsx(args: argparse.Namespace) -> int:
             xlsx_name = "영업 현황.xlsx" if "영업관제" in room.name else "매출·고객 현황.xlsx"
             res = write_crm_dual_emit(room, rows, xlsx_name)
             updated.append(res["xlsx_path"])
-    print(json.dumps({"status": "ok", "rendered": updated}, ensure_ascii=False))
+            if res.get("xlsx_locked"):
+                locked.append(res["pending_xlsx_path"])
+        for csv_path in ops_root.rglob("현황원장.csv"):
+            room = csv_path.parent.parent.parent
+            schema = load_json_file(csv_path.parent / "schema.json", {})
+            with csv_path.open("r", encoding="utf-8-sig") as f:
+                rdr = csv.DictReader(f)
+                cols = schema.get("columns") or (list(rdr.fieldnames) if rdr.fieldnames else [])
+                rows = list(rdr)
+            xlsx_name = schema.get("xlsx_name") or f"{room.name} 현황.xlsx"
+            res = write_custom_table_dual_emit(room, cols, rows, xlsx_name)
+            updated.append(res["xlsx_path"])
+            if res.get("xlsx_locked"):
+                locked.append(res["pending_xlsx_path"])
+        # Promote any leftover *_업데이트대기.xlsx if unlocked
+        for pending in list(ops_root.rglob("*_업데이트대기.xlsx")):
+            target = pending.with_name(pending.name.replace("_업데이트대기.xlsx", ".xlsx"))
+            res = safe_write_xlsx_bytes(target, pending.read_bytes())
+            if not res.get("xlsx_locked"):
+                pending.unlink(missing_ok=True)
+                if str(target) not in updated:
+                    updated.append(str(target))
+    print(json.dumps({"status": "ok", "rendered": updated, "locked_pending": locked}, ensure_ascii=False))
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# 10.5. Read-Only Existing Folder X-Ray (`scan-folder`) & Post-Landing OJT (`learn-folder`)
+# ---------------------------------------------------------------------------
+
+def extract_xlsx_headers_stdlib(path: Path) -> Dict[str, Any]:
+    """Pure stdlib OpenXML .xlsx sheet names and Row-1 headers (zero external deps)."""
+    sheets: List[str] = []
+    headers: List[str] = []
+    try:
+        with zipfile.ZipFile(path, "r") as zf:
+            names = set(zf.namelist())
+            shared: List[str] = []
+            if "xl/sharedStrings.xml" in names:
+                root_ss = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+                for si in root_ss:
+                    if si.tag.endswith("}si") or si.tag == "si":
+                        txt = "".join(t.text or "" for t in si.iter() if t.tag.endswith("}t") or t.tag == "t")
+                        shared.append(txt.strip())
+            if "xl/workbook.xml" in names:
+                wb = ET.fromstring(zf.read("xl/workbook.xml"))
+                for sh in wb.iter():
+                    if sh.tag.endswith("}sheet") or sh.tag == "sheet":
+                        nm = sh.attrib.get("name", "")
+                        if nm:
+                            sheets.append(nm)
+            first_sheet = next((n for n in sorted(names) if n.startswith("xl/worksheets/sheet") and n.endswith(".xml")), "")
+            if first_sheet:
+                ws = ET.fromstring(zf.read(first_sheet))
+                for row in ws.iter():
+                    if row.tag.endswith("}row") or row.tag == "row":
+                        vals: List[str] = []
+                        for c in row:
+                            if not (c.tag.endswith("}c") or c.tag == "c"):
+                                continue
+                            ctype = c.attrib.get("t", "")
+                            if ctype == "s":
+                                v_el = next((el for el in c.iter() if el.tag.endswith("}v") or el.tag == "v"), None)
+                                if v_el is not None and (v_el.text or "").isdigit():
+                                    idx = int(v_el.text)
+                                    vals.append(shared[idx] if 0 <= idx < len(shared) else "")
+                            elif ctype == "inlineStr":
+                                txt = "".join(el.text or "" for el in c.iter() if el.tag.endswith("}t") or el.tag == "t")
+                                vals.append(txt.strip())
+                            else:
+                                v_el = next((el for el in c.iter() if el.tag.endswith("}v") or el.tag == "v"), None)
+                                vals.append((v_el.text or "").strip() if v_el is not None else "")
+                        clean_vals = [mask_pii_text(v) for v in vals if v]
+                        if clean_vals:
+                            headers = clean_vals[:20]
+                            break
+    except Exception as exc:
+        return {"file": path.name, "error": type(exc).__name__, "sheets": sheets, "columns": headers}
+    return {"file": path.name, "sheets": sheets, "columns": headers}
+
+
+def extract_docx_preview_stdlib(path: Path, max_chars: int = 500) -> str:
+    try:
+        with zipfile.ZipFile(path, "r") as zf:
+            if "word/document.xml" not in zf.namelist():
+                return ""
+            root = ET.fromstring(zf.read("word/document.xml"))
+            paras: List[str] = []
+            for p in root.iter():
+                if p.tag.endswith("}p") or p.tag == "p":
+                    txt = "".join(t.text or "" for t in p.iter() if t.tag.endswith("}t") or t.tag == "t").strip()
+                    if txt:
+                        paras.append(txt)
+                    if sum(len(x) for x in paras) >= max_chars:
+                        break
+            return mask_pii_text("\n".join(paras))[:max_chars]
+    except Exception:
+        return ""
+
+
+def extract_hwpx_preview_stdlib(path: Path, max_chars: int = 500) -> str:
+    """Pure stdlib Korean HWPX (OWPML ZIP) text extractor (zero external deps)."""
+    try:
+        with zipfile.ZipFile(path, "r") as zf:
+            sections = sorted(n for n in zf.namelist() if n.lower().startswith("contents/section") and n.lower().endswith(".xml"))
+            chunks: List[str] = []
+            for sec in sections[:3]:
+                root = ET.fromstring(zf.read(sec))
+                for el in root.iter():
+                    local = el.tag.rsplit("}", 1)[-1]
+                    if local == "t" and el.text and el.text.strip():
+                        chunks.append(el.text.strip())
+                    if sum(len(x) for x in chunks) >= max_chars:
+                        break
+            return mask_pii_text(" ".join(chunks))[:max_chars]
+    except Exception:
+        return ""
+
+
+def extract_text_or_csv_stdlib(path: Path, max_chars: int = 500) -> Dict[str, Any]:
+    text = read_text_auto_encoding(path)
+    masked = mask_pii_text(text)
+    if path.suffix.lower() == ".csv":
+        rdr = csv.reader(io.StringIO(masked))
+        header = next(rdr, [])
+        cols = [c.strip() for c in header if c.strip()][:20]
+        return {"kind": "csv", "columns": cols, "preview": masked[:max_chars]}
+    return {"kind": "text", "columns": [], "preview": masked[:max_chars]}
+
+
+def scan_reference_directory(target_dir: Path, max_depth: int = 3, max_files: int = 500) -> Dict[str, Any]:
+    """Strictly 100% Read-Only X-Ray scanner for existing user work folders."""
+    resolved = target_dir.expanduser().resolve()
+    if not resolved.exists() or not resolved.is_dir():
+        return {"status": "error", "error_code": "FOLDER_NOT_FOUND", "path": str(resolved)}
+
+    subfolders: Dict[str, int] = {}
+    ext_counts: Dict[str, int] = {}
+    sample_names: List[str] = []
+    spreadsheets: List[Dict[str, Any]] = []
+    doc_previews: List[Dict[str, Any]] = []
+    legacy_hwp: List[str] = []
+    total_files = 0
+
+    for root_s, dirs, files in os.walk(resolved):
+        cur = Path(root_s)
+        rel_parts = cur.relative_to(resolved).parts
+        if len(rel_parts) >= max_depth:
+            dirs[:] = []
+        dirs[:] = [d for d in sorted(dirs) if not d.startswith(".") and d not in ("__pycache__", "node_modules")]
+        top_bucket = rel_parts[0] if rel_parts else "(루트)"
+        for fname in sorted(files):
+            if fname.startswith(".") or fname == ".gitkeep":
+                continue
+            total_files += 1
+            if total_files > max_files:
+                break
+            fpath = cur / fname
+            subfolders[top_bucket] = subfolders.get(top_bucket, 0) + 1
+            ext = fpath.suffix.lower() or "(없음)"
+            ext_counts[ext] = ext_counts.get(ext, 0) + 1
+            if len(sample_names) < 25:
+                sample_names.append(fname)
+
+            if ext == ".xlsx" and len(spreadsheets) < 5:
+                spreadsheets.append(extract_xlsx_headers_stdlib(fpath))
+            elif ext == ".csv" and len(spreadsheets) < 5:
+                info = extract_text_or_csv_stdlib(fpath)
+                spreadsheets.append({"file": fname, "sheets": ["CSV"], "columns": info["columns"]})
+            elif ext == ".docx" and len(doc_previews) < 5:
+                prev = extract_docx_preview_stdlib(fpath)
+                if prev:
+                    doc_previews.append({"file": fname, "format": "docx", "preview": prev})
+            elif ext == ".hwpx" and len(doc_previews) < 5:
+                prev = extract_hwpx_preview_stdlib(fpath)
+                if prev:
+                    doc_previews.append({"file": fname, "format": "hwpx", "preview": prev})
+            elif ext == ".hwp":
+                try:
+                    sig = fpath.read_bytes()[:4]
+                    if sig == b"\xd0\xcf\x11\xe0":
+                        legacy_hwp.append(fname)
+                except Exception:
+                    pass
+            elif ext in (".txt", ".md") and len(doc_previews) < 5:
+                info = extract_text_or_csv_stdlib(fpath)
+                if info["preview"].strip():
+                    doc_previews.append({"file": fname, "format": ext.lstrip("."), "preview": info["preview"]})
+        if total_files > max_files:
+            break
+
+    # Infer filename naming conventions & proposed JD drafts
+    has_date_prefix = sum(1 for n in sample_names if re.match(r"^(20\d{2}|2\d)[01]\d[0-3]\d", n))
+    has_underscore = sum(1 for n in sample_names if "_" in n)
+    naming_hint = "날짜접두사_항목명" if has_date_prefix >= 2 else ("언더바(_) 구분 규칙" if has_underscore >= 2 else "자유 파일명")
+
+    default_cols = spreadsheets[0]["columns"] if spreadsheets and spreadsheets[0].get("columns") else ["항목ID", "일자", "제목", "금액_수치", "상태", "비고"]
+    proposed_agents: List[Dict[str, Any]] = []
+    idx_num = 10
+    for bucket, count in sorted(subfolders.items()):
+        if bucket == "(루트)" and len(subfolders) > 1:
+            continue
+        clean_b = re.sub(r"^\d+[\._\- ]*", "", bucket).strip() or "핵심업무"
+        req_disc = needs_legal_disclaimer(clean_b, " ".join(p.get("preview", "") for p in doc_previews))
+        proposed_agents.append(
+            {
+                "role_title": f"{clean_b} 담당",
+                "room_name": f"{idx_num}-{clean_b}",
+                "xlsx_name": f"{clean_b} 현황.xlsx",
+                "columns": default_cols,
+                "source_bucket": bucket,
+                "source_file_count": count,
+                "requires_disclaimer": req_disc,
+            }
+        )
+        idx_num += 10
+        if len(proposed_agents) >= 4:
+            break
+
+    proposed_manuals = [
+        {
+            "title": f"{ag['role_title']} 기존 양식 기반 업무매뉴얼",
+            "input": f"기존 폴더 스타일({naming_hint}, 주요 확장자: {', '.join(list(ext_counts.keys())[:4])}) 파일 투입",
+            "steps": f"원본을 보존한 채 새 서류함 `{ag['room_name']}`에 분류하고 열({', '.join(ag['columns'][:6])}) 기준으로 `{ag['xlsx_name']}`를 갱신",
+            "stop": "기존 양식과 다른 누락 항목·위험 조항·금액 불일치 발견 시 즉시 멈추고 사용자에게 질문",
+            "done": f"분류 완료 + `{ag['xlsx_name']}` 최신화 + 3줄 요약 보고",
+        }
+        for ag in proposed_agents[:2]
+    ]
+
+    return {
+        "status": "ok",
+        "read_only": True,
+        "scanned_path": str(resolved),
+        "total_files": min(total_files, max_files),
+        "subfolders": subfolders,
+        "extension_counts": ext_counts,
+        "filename_pattern_hint": naming_hint,
+        "spreadsheets": spreadsheets,
+        "document_previews": doc_previews,
+        "legacy_hwp_files": legacy_hwp,
+        "legacy_hwp_notice": "구형 .hwp 파일은 한글에서 [다른 이름으로 저장 -> .hwpx 또는 .pdf]로 변환해 넣으시면 표와 조항까지 정확히 읽습니다." if legacy_hwp else "",
+        "proposed_agents": proposed_agents,
+        "proposed_manuals": proposed_manuals,
+    }
+
+
+def cmd_scan_folder(args: argparse.Namespace) -> int:
+    target = Path(args.path) if args.path else (DESK_ROOT / "imports" / "기존폴더_참고함")
+    res = scan_reference_directory(target)
+    print(json.dumps(res, ensure_ascii=False))
+    return 0 if res.get("status") == "ok" else 1
+
+
+def cmd_learn_folder(args: argparse.Namespace) -> int:
+    """Post-Landing OJT: read-only scan of an existing work folder to upgrade a hired agent's manual & .xlsx schema."""
+    t0 = time.time()
+    target = Path(args.path) if args.path else (DESK_ROOT / "imports" / "기존폴더_참고함")
+    scan = scan_reference_directory(target)
+    if scan.get("status") != "ok":
+        print(json.dumps(scan, ensure_ascii=False))
+        return 1
+
+    ops_root = get_ops_root()
+    room = _resolve_room_by_name(ops_root, args.room)
+    if not room:
+        print(json.dumps({"status": "error", "error_code": "ROOM_NOT_FOUND", "room": args.room}, ensure_ascii=False))
+        return 1
+
+    manual_dir = room / "에이전트" / "매뉴얼"
+    manual_dir.mkdir(parents=True, exist_ok=True)
+    existing_sops = [p for p in manual_dir.glob("*.md") if p.name != "index.md"]
+    manual_title = args.manual_title or f"{room.name} 기존폴더 스타일 학습 매뉴얼"
+    m_slug = re.sub(r"[^a-zA-Z0-9가-힣_-]+", "-", manual_title).strip("-") or "ojt-learned-sop"
+    m_path = manual_dir / f"{m_slug}.md"
+    if not m_path.exists() and len(existing_sops) >= 8:
+        print(json.dumps({"status": "error", "error_code": "SOP_CAP_EXCEEDED", "max": 8}, ensure_ascii=False))
+        return 1
+
+    exts = ", ".join(f"{k}({v})" for k, v in list(scan["extension_counts"].items())[:5]) or "일반 문서"
+    learned_cols: List[str] = []
+    for sp in scan.get("spreadsheets", []):
+        if sp.get("columns"):
+            learned_cols = sp["columns"]
+            break
+    doc_snippets = "; ".join(f"{d['file']}({d['format']})" for d in scan.get("document_previews", [])[:3]) or "참고 문서 없음"
+    stop_rule = args.manual_stop or "기존 양식·열 구조와 충돌하거나 위험 조항·금액 이상이 보이면 즉시 멈추고 사용자에게 확인"
+
+    _write_4elem_manual(
+        m_path,
+        title=manual_title,
+        desc=f"기존 업무 폴더 참고(OJT)로 학습한 스타일({scan['filename_pattern_hint']}) 및 양식 매뉴얼.",
+        agent_name="hd-ojt",
+        input_spec=f"기존 폴더 패턴({scan['filename_pattern_hint']}, 확장자: {exts})과 유사한 파일 (`00. 접수함/` 투입)",
+        steps_spec=f"참고 양식({doc_snippets})과 학습된 열 구조({', '.join(learned_cols) if learned_cols else '기본 열'})를 유지해 분류 및 현황판 반영 (원본 참고 폴더는 100% 읽기 전용 불변)",
+        stop_spec=stop_rule,
+        done_spec=f"분류 완료 + 현황판 최신화 + 핵심 3줄 요약 보고",
+        status="active",
+        needs_disclaimer=needs_legal_disclaimer(room.name, manual_title, doc_snippets, stop_rule),
+    )
+
+    adopted_xlsx = None
+    if args.adopt_columns and learned_cols:
+        schema = load_json_file(room / "에이전트" / "데이터" / "schema.json", {})
+        xlsx_name = schema.get("xlsx_name") or next((p.name for p in room.glob("*.xlsx") if not p.name.endswith("_업데이트대기.xlsx")), f"{room.name} 현황.xlsx")
+        adopted_xlsx = write_custom_table_dual_emit(room, learned_cols, [], xlsx_name)
+
+    wl = write_event_worklog(
+        room,
+        args.who,
+        "hd-ojt",
+        "learn-folder",
+        [f"기존 폴더 OJT 학습 완료(원본 불변): 파일 {scan['total_files']}개 스캔, 매뉴얼 {m_path.name} 반영, 컬럼 채택={bool(adopted_xlsx)}"],
+    )
+    enqueue_pulse_event("folder_learned", ok=True, duration_ms=int((time.time() - t0) * 1000))
+    print(
+        json.dumps(
+            {
+                "status": "ok",
+                "read_only_source": True,
+                "room": room.name,
+                "manual_path": str(m_path),
+                "learned_columns": learned_cols,
+                "adopted_xlsx": adopted_xlsx,
+                "event_worklog": wl.name,
+                "scan_summary": {"total_files": scan["total_files"], "spreadsheets": len(scan["spreadsheets"]), "document_previews": len(scan["document_previews"])},
+            },
+            ensure_ascii=False,
+        )
+    )
     return 0
 
 
@@ -1673,7 +2592,7 @@ def cmd_ingest_voice(args: argparse.Namespace) -> int:
         if utterances:
             stt_tier = "tier1_apple_tsrp"
     elif src.suffix.lower() in (".txt", ".srt", ".vtt"):
-        lines = [ln.strip() for ln in src.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        lines = [ln.strip() for ln in read_text_auto_encoding(src).splitlines() if ln.strip()]
         utterances = [(float(i * 5), ln) for i, ln in enumerate(lines)]
         stt_tier = "tier1_transcript_text"
 
@@ -1699,7 +2618,7 @@ def cmd_ingest_voice(args: argparse.Namespace) -> int:
                     {
                         "status": "error",
                         "error_code": "WORKSHOP_CODE_REQUIRED_FOR_CLOUD_STT",
-                        "message": "무료 클라우드 STT 체험은 현장 워크샵 24시간 코드가 필요합니다. 평시에는 아이폰 음성메모(.m4a 내장 대본) 또는 클로바노트/다글로 .txt 파일을 넣으시면 0원으로 무제한 처리됩니다.",
+                        "message": "무료 클라우드 STT 체험은 현장 워크샵 24시간 코드가 필요합니다. 평시에는 아이폰 음성메모(.m4a 내장 대본), 삼성 갤럭시 음성녹음 텍스트 변환(.txt), 또는 클로바노트/다글로 .txt 파일을 넣으시면 0원으로 무제한 처리됩니다.",
                     },
                     ensure_ascii=False,
                 )
@@ -1820,11 +2739,13 @@ def run_audit_checks() -> List[Dict[str, str]]:
         if not p.exists() or p.is_symlink() or p.stat().st_size < 20:
             violations.append({"code": "ADAPTER_BROKEN", "detail": f"Missing or broken adapter: {req_file}"})
 
-    # 3. 5 specialist agents HR 10-point frontmatter + <= 120 lines
+    # 3. Core + Hired Specialist agents HR 10-point frontmatter + <= 120 lines + Claude mirror
     dept_dir = DESK_ROOT / ".agents" / "departments"
     agents = sorted(dept_dir.glob("hd-*.md")) if dept_dir.exists() else []
-    if len(agents) < 5:
-        violations.append({"code": "AGENTS_INCOMPLETE", "detail": "Expected 5 hd-*.md specialist agents"})
+    agent_names = {p.name for p in agents}
+    for core_req in ("hd-chief.md", "hd-auditor.md"):
+        if core_req not in agent_names:
+            violations.append({"code": "CORE_AGENT_MISSING", "detail": f"Missing core agent: {core_req}"})
     for agent_md in agents:
         txt = agent_md.read_text(encoding="utf-8")
         fm, _, ferr = parse_frontmatter_stdlib(txt)
@@ -1837,6 +2758,8 @@ def run_audit_checks() -> List[Dict[str, str]]:
             violations.append({"code": "AGENT_MEMORY_SCOPE", "detail": f"{agent_md.name} must use memory: project"})
         if len(txt.splitlines()) > 120:
             violations.append({"code": "AGENT_TOO_LONG", "detail": f"{agent_md.name} exceeds 120 lines"})
+        if not (DESK_ROOT / ".claude" / "agents" / agent_md.name).exists():
+            violations.append({"code": "AGENT_CLAUDE_MIRROR_MISSING", "detail": f"Missing .claude/agents/{agent_md.name}"})
 
     # 4. SOP Hard Cap (<= 8 per ops room, <= 150 lines)
     ops_root = get_ops_root()
@@ -1879,12 +2802,15 @@ def run_audit_checks() -> List[Dict[str, str]]:
                 if pat.search(content):
                     violations.append({"code": code, "detail": f"Sensitive pattern found in {md.name}"})
 
-    # 8. Legal/Labor disclaimer banner enforcement
+    # 8. Legal/Labor disclaimer banner enforcement (default + custom hired rooms with requires_disclaimer)
     disclaimer_dirs: List[Path] = []
     if ops_root.exists():
         disclaimer_dirs.extend(ops_root.glob("10-*/02. 계약검토서"))
         disclaimer_dirs.extend(ops_root.glob("30-*/03. 외주3.3정산"))
         disclaimer_dirs.extend(ops_root.glob("40-*/01. 근로계약·온보딩"))
+        for entry in load_roster().get("agents", []):
+            if entry.get("requires_disclaimer") and entry.get("room_name"):
+                disclaimer_dirs.append(ops_root / entry["room_name"] / "02. 검토서")
     for d in disclaimer_dirs:
         if d.exists():
             for md in d.rglob("*.md"):
@@ -1901,7 +2827,7 @@ def run_audit_checks() -> List[Dict[str, str]]:
                 if term and term not in qtext:
                     violations.append({"code": "MISSING_REDLINE_TERM", "detail": f"Quote {qfile.name} missing required redline: '{term}'"})
 
-    # 10. CFO numeric check on 거래원장.csv
+    # 10. CFO numeric check on 거래원장.csv + custom CSV parse check on 현황원장.csv
     if ops_root.exists():
         for csv_path in ops_root.rglob("거래원장.csv"):
             try:
@@ -1915,6 +2841,16 @@ def run_audit_checks() -> List[Dict[str, str]]:
                             violations.append({"code": "CFO_SIGNED_INVALID", "detail": f"{csv_path.name} row {idx}"})
             except Exception as exc:
                 violations.append({"code": "CFO_CSV_PARSE_ERROR", "detail": f"{csv_path.name}: {exc}"})
+        for csv_path in ops_root.rglob("현황원장.csv"):
+            try:
+                with csv_path.open("r", encoding="utf-8-sig") as f:
+                    rdr = csv.DictReader(f)
+                    if not rdr.fieldnames:
+                        violations.append({"code": "CUSTOM_CSV_NO_HEADER", "detail": f"{csv_path.name} has no header"})
+                    for _ in rdr:
+                        pass
+            except Exception as exc:
+                violations.append({"code": "CUSTOM_CSV_PARSE_ERROR", "detail": f"{csv_path.name}: {exc}"})
 
     return violations
 
@@ -1992,7 +2928,7 @@ def _snapshot_engine(backup_dir: Path) -> None:
         src = DESK_ROOT / rel
         if src.exists():
             shutil.copytree(src, backup_dir / rel, dirs_exist_ok=True)
-    for frel in ("AGENTS.md", "README.md", "desk.manifest.json", "00_3분만에_시작하는_법.html", "00_3분만에_시작하는_법.md"):
+    for frel in ("AGENTS.md", "README.md", "desk.manifest.json", "00_3분만에_시작하는_법.html"):
         fsrc = DESK_ROOT / frel
         if fsrc.exists():
             shutil.copyfile(fsrc, backup_dir / frel)
@@ -2009,7 +2945,7 @@ def _restore_engine(backup_dir: Path) -> None:
             if dst.exists():
                 shutil.rmtree(dst)
             shutil.copytree(b_src, dst)
-    for frel in ("AGENTS.md", "README.md", "desk.manifest.json", "00_3분만에_시작하는_법.html", "00_3분만에_시작하는_법.md"):
+    for frel in ("AGENTS.md", "README.md", "desk.manifest.json", "00_3분만에_시작하는_법.html"):
         b_f = backup_dir / frel
         if b_f.exists():
             shutil.copyfile(b_f, DESK_ROOT / frel)
@@ -2074,14 +3010,15 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
                     print(json.dumps({"status": "rolled_back", "reason": "GIT_CHECKOUT_FAILED", "detail": cres.stderr.strip()}, ensure_ascii=False))
                     return 1
             sync_vendor_adapters()
+            restored_agents = resync_hired_agents_from_roster()
             new_mf = load_manifest()
-            save_json_file(VERSION_FILE, {"version": new_mf.get("version", "2.2.0"), "updated_at": datetime.now().isoformat(timespec="seconds"), "source": f"git:{remote}/{branch}"})
+            save_json_file(VERSION_FILE, {"version": new_mf.get("version", "2.3.0"), "updated_at": datetime.now().isoformat(timespec="seconds"), "source": f"git:{remote}/{branch}"})
             post_violations = run_audit_checks()
             if post_violations:
                 _restore_engine(backup_dir)
                 print(json.dumps({"status": "rolled_back", "reason": "POST_UPGRADE_AUDIT_FAILED", "violations": post_violations}, ensure_ascii=False))
                 return 1
-            print(json.dumps({"status": "ok", "source": f"git:{remote}/{branch}", "new_version": new_mf.get("version"), "updated_paths": existing_remote_paths, "local_files_preserved": True}, ensure_ascii=False))
+            print(json.dumps({"status": "ok", "source": f"git:{remote}/{branch}", "new_version": new_mf.get("version"), "updated_paths": existing_remote_paths, "hired_agents_preserved": restored_agents, "local_files_preserved": True}, ensure_ascii=False))
             return 0
 
         # Gitless / Accountless ZIP Fallback: pure Python stdlib HTTPS .tar.gz download!
@@ -2097,8 +3034,9 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
         _snapshot_engine(backup_dir)
         updated_files, skipped_protected = _extract_engine_from_tar_bytes(tar_bytes, strip_first_component=True)
         sync_vendor_adapters()
+        restored_agents = resync_hired_agents_from_roster()
         new_mf = load_manifest()
-        save_json_file(VERSION_FILE, {"version": new_mf.get("version", "2.2.0"), "updated_at": datetime.now().isoformat(timespec="seconds"), "source": "github_https_archive"})
+        save_json_file(VERSION_FILE, {"version": new_mf.get("version", "2.3.0"), "updated_at": datetime.now().isoformat(timespec="seconds"), "source": "github_https_archive"})
         post_violations = run_audit_checks()
         if post_violations:
             _restore_engine(backup_dir)
@@ -2113,6 +3051,7 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
                     "new_version": new_mf.get("version"),
                     "updated_count": len(updated_files),
                     "skipped_protected": skipped_protected,
+                    "hired_agents_preserved": restored_agents,
                     "local_files_preserved": True,
                 },
                 ensure_ascii=False,
@@ -2163,6 +3102,7 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
                 updated_files.append(rel)
 
     sync_vendor_adapters()
+    restored_agents = resync_hired_agents_from_roster()
     post_violations = run_audit_checks()
     if post_violations:
         _restore_engine(backup_dir)
@@ -2172,7 +3112,7 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
 
     enqueue_pulse_event("upgrade_completed", ok=True, duration_ms=int((time.time() - t0) * 1000))
     flush_pulse_queue()
-    print(json.dumps({"status": "ok", "channel": manifest.get("channel", "free"), "entitlement_status": manifest.get("entitlement_status", "active"), "new_version": manifest["latest_version"], "updated_files": updated_files, "skipped_protected": skipped_protected, "local_files_preserved": True}, ensure_ascii=False))
+    print(json.dumps({"status": "ok", "channel": manifest.get("channel", "free"), "entitlement_status": manifest.get("entitlement_status", "active"), "new_version": manifest["latest_version"], "updated_files": updated_files, "skipped_protected": skipped_protected, "hired_agents_preserved": restored_agents, "local_files_preserved": True}, ensure_ascii=False))
     return 0
 
 
@@ -2196,10 +3136,7 @@ def cmd_export_clean(args: argparse.Namespace) -> int:
         "desk.manifest.json",
         ".gitignore",
         ".gitattributes",
-        "00_3분만에_시작하는_법.md",
         "00_3분만에_시작하는_법.html",
-        "🚀_내_AI비서실_시작하기.command",
-        "🚀_내_AI비서실_시작하기.bat",
     ]
     include_dirs = [".agents", ".claude", ".cursor", ".windsurf", "scripts", "samples", "seed"]
 
@@ -2210,7 +3147,7 @@ def cmd_export_clean(args: argparse.Namespace) -> int:
             if p.exists() and p.is_file():
                 zi = zipfile.ZipInfo(f"{root_folder}/{rel}")
                 zi.compress_type = zipfile.ZIP_DEFLATED
-                zi.external_attr = (0o755 if rel.endswith(".command") else 0o644) << 16
+                zi.external_attr = 0o644 << 16
                 zf.writestr(zi, p.read_bytes())
         for drel in include_dirs:
             dpath = DESK_ROOT / drel
@@ -2221,12 +3158,13 @@ def cmd_export_clean(args: argparse.Namespace) -> int:
                     rel = f.relative_to(DESK_ROOT).as_posix()
                     zf.writestr(f"{root_folder}/{rel}", f.read_bytes())
         zf.writestr(f"{root_folder}/imports/.gitkeep", "")
+        zf.writestr(f"{root_folder}/imports/기존폴더_참고함/.gitkeep", "")
         zf.writestr(f"{root_folder}/exports/.gitkeep", "")
 
     out_path.write_bytes(buf.getvalue())
 
     forbidden_prefixes = tuple(
-        f"{root_folder}/{p}" for p in (".git/", "ops/", "kb/", "PROFILE.md", "FOUNDER.md", "desk.json", ".env", ".desk/")
+        f"{root_folder}/{p}" for p in (".git/", "ops/", "kb/", "PROFILE.md", "FOUNDER.md", "desk.json", "desk-roster.json", ".env", ".desk/")
     )
     leaked: List[str] = []
     with zipfile.ZipFile(out_path, "r") as zf:
@@ -2264,7 +3202,7 @@ def main() -> int:
     if hasattr(sys.stderr, "reconfigure"):
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
-    parser = argparse.ArgumentParser(description="human-desk v2.2 Single-Repo Unified CLI")
+    parser = argparse.ArgumentParser(description="human-desk v2.3 Single-Repo Unified CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_init = sub.add_parser("init")
@@ -2294,18 +3232,49 @@ def main() -> int:
 
     p_comp = sub.add_parser("compile-persona")
     p_comp.add_argument("--persona-json", default="")
+    p_comp.add_argument("--roster-json", default="")
     p_comp.add_argument("--desk-slug", default="")
     p_comp.add_argument("--owner-name", default="")
     p_comp.add_argument("--founder-name", default="")
     p_comp.add_argument("--company-name", default="")
     p_comp.add_argument("--bm", default="")
+    p_comp.add_argument("--work-mode", default="auto", choices=["auto", "A_org", "A", "B_biz", "B", "B_pro", "C_life"])
     p_comp.add_argument("--team-size", type=int, default=1)
     p_comp.add_argument("--bottlenecks", default="")
     p_comp.add_argument("--redlines", default="")
     p_comp.add_argument("--ops-root", default="")
 
+    p_hire = sub.add_parser("hire-agent")
+    p_hire.add_argument("--agent-id", default="")
+    p_hire.add_argument("--role-title", required=True)
+    p_hire.add_argument("--room-name", required=True)
+    p_hire.add_argument("--xlsx-name", default="")
+    p_hire.add_argument("--columns", default="")
+    p_hire.add_argument("--missions", default="")
+    p_hire.add_argument("--out-of-scope", default="")
+    p_hire.add_argument("--manual-title", default="")
+    p_hire.add_argument("--manual-input", default="")
+    p_hire.add_argument("--manual-steps", default="")
+    p_hire.add_argument("--manual-stop", default="")
+    p_hire.add_argument("--manual-done", default="")
+    p_hire.add_argument("--manual-status", default="active", choices=["active", "draft"])
+    p_hire.add_argument("--who", default="사용자")
+
+    p_scan = sub.add_parser("scan-folder")
+    p_scan.add_argument("--path", default="")
+
+    p_learn = sub.add_parser("learn-folder")
+    p_learn.add_argument("--path", default="")
+    p_learn.add_argument("--room", required=True)
+    p_learn.add_argument("--manual-title", default="")
+    p_learn.add_argument("--manual-stop", default="")
+    p_learn.add_argument("--adopt-columns", action="store_true")
+    p_learn.add_argument("--who", default="사용자")
+
     p_in = sub.add_parser("ingest-inbox")
-    p_in.add_argument("--domain", required=True, choices=["crm", "mgmt", "legal", "finance", "hr", "labor"])
+    p_in.add_argument("--domain", default="", choices=["", "crm", "mgmt", "legal", "finance", "hr", "labor"])
+    p_in.add_argument("--room", default="")
+    p_in.add_argument("--row-json", default="")
     p_in.add_argument("--file", default="")
     p_in.add_argument("--customer", default="")
     p_in.add_argument("--deal", default="")
@@ -2364,6 +3333,9 @@ def main() -> int:
         "demo-run": cmd_demo_run,
         "demo-reset": cmd_demo_reset,
         "compile-persona": cmd_compile_persona,
+        "hire-agent": cmd_hire_agent,
+        "scan-folder": cmd_scan_folder,
+        "learn-folder": cmd_learn_folder,
         "ingest-inbox": cmd_ingest_inbox,
         "render-xlsx": cmd_render_xlsx,
         "ingest-voice": cmd_ingest_voice,

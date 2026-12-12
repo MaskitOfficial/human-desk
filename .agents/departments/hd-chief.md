@@ -44,4 +44,4 @@ memory: project
 ## 메모리 및 로그
 
 - 실무 처리 시 `<ops_root>/10-*/에이전트/작업기록/YYYYMMDD-HHMMSS_사용자_hd-chief.md` 개별 기록.
-- 중요 경영 결정·회의 요약은 `kb/management/`에 반영 후 `python3 -I scripts/desk.py audit`으로 검증한다.
+- 중요 결정·회의 요약은 `kb/management/`에 반영 후 `scripts/desk.py audit`(Windows `py -3 -I`, Mac `python3 -I`)으로 검증한다.

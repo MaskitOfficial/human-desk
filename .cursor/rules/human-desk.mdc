@@ -1,8 +1,8 @@
 ---
-description: human-desk v2.2 SSOT Router
+description: human-desk v2.3 SSOT Router
 alwaysApply: true
 ---
 
 Always read and strictly follow `./AGENTS.md`.
 If `./PROFILE.md` does not exist yet (first-run Cold Start), run `scripts/desk.py init` (or unpack `seed/` per `AGENTS.md` §1) before reading `./PROFILE.md`.
-Route requests to `.agents/departments/hd-*.md` and keep `ops/` 100% untracked by Git.
+Route requests to `.agents/departments/hd-*.md` (and any user-hired agents in `desk-roster.json`) and keep `ops/` 100% untracked by Git.
