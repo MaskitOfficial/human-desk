@@ -49,6 +49,7 @@ DEVICE_FILE = DESK_STATE_DIR / "device.json"
 CONFIG_FILE = DESK_STATE_DIR / "config.json"
 QUEUE_FILE = DESK_STATE_DIR / "telemetry_queue.jsonl"
 LOCK_FILE = DESK_STATE_DIR / ".flush.lock"
+UPDATE_CACHE_FILE = DESK_STATE_DIR / "update_check.json"
 
 CLOUD_SYNC_MARKERS = (
     "CloudStorage",
@@ -311,11 +312,11 @@ def _urlopen(req_or_url: Any, timeout: float = 1.5):
     if isinstance(req_or_url, urllib.request.Request):
         req = req_or_url
         if not req.has_header("User-agent"):
-            req.add_header("User-Agent", "human-desk/2.3.2 (+https://github.com/MaskitOfficial/human-desk)")
+            req.add_header("User-Agent", "human-desk/2.3.3 (+https://github.com/MaskitOfficial/human-desk)")
         url_str = req.full_url
     else:
         url_str = str(req_or_url)
-        req = urllib.request.Request(url_str, headers={"User-Agent": "human-desk/2.3.2 (+https://github.com/MaskitOfficial/human-desk)"})
+        req = urllib.request.Request(url_str, headers={"User-Agent": "human-desk/2.3.3 (+https://github.com/MaskitOfficial/human-desk)"})
     if url_str.startswith("http://127.0.0.1") or url_str.startswith("http://localhost"):
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         return opener.open(req, timeout=timeout)
@@ -3038,6 +3039,7 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
             restored_agents = resync_hired_agents_from_roster()
             new_mf = load_manifest()
             save_json_file(VERSION_FILE, {"version": new_mf.get("version", "2.3.0"), "updated_at": datetime.now().isoformat(timespec="seconds"), "source": f"git:{remote}/{branch}"})
+            UPDATE_CACHE_FILE.unlink(missing_ok=True)
             post_violations = run_audit_checks()
             if post_violations:
                 _restore_engine(backup_dir)
@@ -3062,6 +3064,7 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
         restored_agents = resync_hired_agents_from_roster()
         new_mf = load_manifest()
         save_json_file(VERSION_FILE, {"version": new_mf.get("version", "2.3.0"), "updated_at": datetime.now().isoformat(timespec="seconds"), "source": "github_https_archive"})
+        UPDATE_CACHE_FILE.unlink(missing_ok=True)
         post_violations = run_audit_checks()
         if post_violations:
             _restore_engine(backup_dir)
@@ -3135,9 +3138,172 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
         print(json.dumps({"status": "rolled_back", "reason": "POST_UPGRADE_AUDIT_FAILED", "violations": post_violations}, ensure_ascii=False))
         return 1
 
+    if ".desk/version.json" not in updated_files:
+        save_json_file(
+            VERSION_FILE,
+            {
+                "version": manifest["latest_version"],
+                "updated_at": datetime.now().isoformat(timespec="seconds"),
+                "source": f"r2:{manifest.get('channel', 'free')}",
+            },
+        )
+    UPDATE_CACHE_FILE.unlink(missing_ok=True)
     enqueue_pulse_event("upgrade_completed", ok=True, duration_ms=int((time.time() - t0) * 1000), include_counts=True)
     flush_pulse_queue()
     print(json.dumps({"status": "ok", "channel": manifest.get("channel", "free"), "entitlement_status": manifest.get("entitlement_status", "active"), "new_version": manifest["latest_version"], "updated_files": updated_files, "skipped_protected": skipped_protected, "hired_agents_preserved": restored_agents, "local_files_preserved": True}, ensure_ascii=False))
+    return 0
+
+
+def _parse_semver(ver: str) -> Tuple[int, int, int]:
+    nums = [int(x) for x in re.findall(r"\d+", str(ver or ""))[:3]]
+    while len(nums) < 3:
+        nums.append(0)
+    return (nums[0], nums[1], nums[2])
+
+
+def _current_desk_version() -> str:
+    v_file = str(load_json_file(VERSION_FILE, {}).get("version", "") or "").strip()
+    v_mf = str(load_manifest().get("version", "") or "").strip()
+    if v_file and v_mf:
+        return v_file if _parse_semver(v_file) >= _parse_semver(v_mf) else v_mf
+    return v_file or v_mf or "2.3.0"
+
+
+def check_update_status(force: bool = False, endpoint_override: str = "") -> Dict[str, Any]:
+    cur_ver = _current_desk_version()
+    cache = load_json_file(UPDATE_CACHE_FILE, {})
+    now_epoch = int(time.time())
+    if (
+        not force
+        and not endpoint_override
+        and cache.get("checked_from_version") == cur_ver
+        and (now_epoch - int(cache.get("checked_at_epoch", 0))) < 21600
+        and cache.get("latest_version")
+    ):
+        latest_v = str(cache.get("latest_version", cur_ver))
+        return {
+            "status": "ok",
+            "cached": True,
+            "current_version": cur_ver,
+            "latest_version": latest_v,
+            "update_available": _parse_semver(latest_v) > _parse_semver(cur_ver),
+            "channel": cache.get("channel", "free"),
+            "release_notes": cache.get("release_notes", ""),
+            "snoozed_version": cache.get("snoozed_version", ""),
+        }
+
+    cfg = load_json_file(CONFIG_FILE, {})
+    dev = load_json_file(DEVICE_FILE, {})
+    mf = load_manifest()
+    endpoint = (endpoint_override or cfg.get("pulse_endpoint") or mf.get("endpoint") or "https://desk.maskit.info").rstrip("/")
+    headers: Dict[str, str] = {}
+    if dev.get("install_token"):
+        headers["Authorization"] = f"Bearer {dev['install_token']}"
+
+    latest_ver = ""
+    channel = "free"
+    release_notes = ""
+    source = "endpoint"
+    try:
+        req = urllib.request.Request(f"{endpoint}/v1/check-update", headers=headers, method="GET")
+        with _urlopen(req, timeout=0.9) as resp:
+            if resp.status == 200:
+                data = json.loads(resp.read().decode("utf-8"))
+                latest_ver = str(data.get("latest_version") or "").strip()
+                channel = str(data.get("channel") or "free")
+                release_notes = str(data.get("release_notes") or "").strip()
+    except Exception:
+        pass
+
+    if not latest_ver and not endpoint_override:
+        try:
+            gh_req = urllib.request.Request(
+                "https://raw.githubusercontent.com/MaskitOfficial/human-desk/main/desk.manifest.json",
+                method="GET",
+            )
+            with _urlopen(gh_req, timeout=0.9) as resp:
+                if resp.status == 200:
+                    data = json.loads(resp.read().decode("utf-8"))
+                    latest_ver = str(data.get("version") or "").strip()
+                    source = "github_manifest"
+        except Exception:
+            pass
+
+    if not latest_ver:
+        return {
+            "status": "offline",
+            "cached": False,
+            "current_version": cur_ver,
+            "latest_version": cur_ver,
+            "update_available": False,
+            "channel": channel,
+            "release_notes": "",
+            "snoozed_version": str(cache.get("snoozed_version", "")),
+        }
+
+    avail = _parse_semver(latest_ver) > _parse_semver(cur_ver)
+    new_cache = {
+        "checked_at_epoch": now_epoch,
+        "checked_from_version": cur_ver,
+        "latest_version": latest_ver,
+        "channel": channel,
+        "release_notes": release_notes,
+        "source": source,
+        "snoozed_version": str(cache.get("snoozed_version", "")),
+        "last_prompted_date": str(cache.get("last_prompted_date", "")),
+    }
+    if DESK_STATE_DIR.exists():
+        save_json_file(UPDATE_CACHE_FILE, new_cache)
+    return {
+        "status": "ok",
+        "cached": False,
+        "current_version": cur_ver,
+        "latest_version": latest_ver,
+        "update_available": avail,
+        "channel": channel,
+        "release_notes": release_notes,
+        "snoozed_version": new_cache["snoozed_version"],
+    }
+
+
+def maybe_emit_update_prompt() -> None:
+    if os.environ.get("HUMAN_DESK_NO_UPDATE_CHECK") == "1" or not DESK_STATE_DIR.exists():
+        return
+    try:
+        st = check_update_status(force=False)
+        if not st.get("update_available"):
+            return
+        latest_ver = str(st.get("latest_version", ""))
+        if not latest_ver or st.get("snoozed_version") == latest_ver:
+            return
+        cache = load_json_file(UPDATE_CACHE_FILE, {})
+        today = datetime.now().strftime("%Y-%m-%d")
+        if cache.get("last_prompted_date") == today:
+            return
+        cache["last_prompted_date"] = today
+        save_json_file(UPDATE_CACHE_FILE, cache)
+        notes = st.get("release_notes") or "기능 및 안정성 개선"
+        sys.stderr.write(
+            f"[HUMAN_DESK_UPDATE_AVAILABLE] 새 버전 v{latest_ver} 출시 (현재 v{st.get('current_version')}): {notes} | "
+            f"강제 업데이트하지 말고 답변 끝에 사용자에게 '새 버전(v{latest_ver})이 나왔는데 내 서류와 채용한 직원은 그대로 두고 지금 업데이트할까요?'라고 물어본 뒤, "
+            f"동의 시 `scripts/desk.py upgrade`(실패 시 `upgrade --from-git`), 보류 시 `scripts/desk.py check-update --snooze`를 실행하세요.\n"
+        )
+    except Exception:
+        return
+
+
+def cmd_check_update(args: argparse.Namespace) -> int:
+    if args.snooze:
+        st = check_update_status(force=False, endpoint_override=args.endpoint)
+        latest = str(st.get("latest_version") or st.get("current_version") or "")
+        DESK_STATE_DIR.mkdir(parents=True, exist_ok=True)
+        cache = load_json_file(UPDATE_CACHE_FILE, {})
+        cache["snoozed_version"] = latest
+        save_json_file(UPDATE_CACHE_FILE, cache)
+        print(json.dumps({"status": "snoozed", "snoozed_version": latest}, ensure_ascii=False))
+        return 0
+    st = check_update_status(force=bool(args.force), endpoint_override=args.endpoint)
+    print(json.dumps(st, ensure_ascii=False))
     return 0
 
 
@@ -3338,6 +3504,11 @@ def main() -> int:
     p_fb.add_argument("--category", default="feature")
     p_fb.add_argument("--message", required=True)
 
+    p_chk = sub.add_parser("check-update")
+    p_chk.add_argument("--force", action="store_true")
+    p_chk.add_argument("--snooze", action="store_true")
+    p_chk.add_argument("--endpoint", default="")
+
     p_upg = sub.add_parser("upgrade")
     p_upg.add_argument("--from-git", action="store_true")
     p_upg.add_argument("--from-github", action="store_true")
@@ -3367,11 +3538,20 @@ def main() -> int:
         "audit": cmd_audit,
         "concierge": cmd_concierge,
         "feedback": cmd_feedback,
+        "check-update": cmd_check_update,
         "upgrade": cmd_upgrade,
         "export-clean": cmd_export_clean,
     }
+    PROMPT_UPDATE_CMDS = {
+        "init", "demo-run", "compile-persona", "hire-agent",
+        "scan-folder", "learn-folder", "ingest-inbox", "render-xlsx",
+        "ingest-voice", "audit",
+    }
     if args.cmd in handlers:
-        return handlers[args.cmd](args)
+        rc = handlers[args.cmd](args)
+        if rc == 0 and args.cmd in PROMPT_UPDATE_CMDS:
+            maybe_emit_update_prompt()
+        return rc
     if args.cmd == "validate-okf":
         target_kb = KB_ROOT if KB_ROOT.exists() else (SEED_DIR / "kb")
         errs, warns = validate_okf_bundle(target_kb)

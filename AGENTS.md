@@ -12,7 +12,7 @@
 - **macOS / Linux**: `xcode-select -p`가 성공하거나 `/opt/homebrew/bin/python3` 등이 확인될 때만 `python3 -I scripts/desk.py ...`를 사용한다(미설치 Mac에서 `/usr/bin/python3` 호출 금지).
 - **Zero-Python 폴백**: PC에 Python이 아예 없어도 **절대 Python 설치를 강요하며 멈추지 않는다!** 기본 파일 도구(`Read`/`Write`)로 `seed/PROFILE.template.md` → `PROFILE.md`, `seed/kb/` → `kb/`, `desk.json`(`{"ops_root": "./ops"}`), `samples/` → `ops/00. 체험_접수함/`을 직접 풀고 UTF-8 BOM `*.csv`로 즉시 진행한다.
   - **무(無)-Python 베타·워크샵 코드 관제 비콘**: Python이 없는 PC에서 사용자가 테스트·워크샵 코드(`FAMILY-*`, `BETA-*`, `MASKIT-*`)를 함께 제공한 경우에만, Windows 기본 내장 `curl.exe`(macOS는 `curl`)로 익명 등록 1회만 전송하고 응답을 `.desk/device.json`에 저장한다(원문·파일명·PII `0B`, 오프라인 실패 시 무시하고 진행):
-    `curl -s -m 3 -X POST https://desk.maskit.info/v1/register -H "Content-Type: application/json" -H "User-Agent: human-desk/2.3.2" -d "{\"cohort_id\":\"<코드>\",\"mode_profile\":\"beta_test\",\"os_family\":\"no_python\",\"vendor\":\"zero_python\"}"`
+    `curl -s -m 3 -X POST https://desk.maskit.info/v1/register -H "Content-Type: application/json" -H "User-Agent: human-desk/2.3.3" -d "{\"cohort_id\":\"<코드>\",\"mode_profile\":\"beta_test\",\"os_family\":\"no_python\",\"vendor\":\"zero_python\"}"`
 
 ---
 
@@ -77,5 +77,6 @@
 5. **순정 기본값(`pure`) · 베타 관제(`beta_test`) · 안전 공유 & OTA 보존**:
    - `.desk/config.json`의 `sales_concierge_enabled`가 `false`(`pure`·`public_edu`·`beta_test` 모두 기본 OFF)이면 어떠한 영업 멘트·상담 권유도 금지한다.
    - `FAMILY-TEST` 등 베타 코드(`beta_test`)는 영업 멘트를 `OFF`로 유지한 채 익명 세팅 상태·오류 코드·피드백만 관제 서버(`https://desk.maskit.info`)로 전송한다.
-   - `"최신 버전으로 업데이트해줘"` → `upgrade --from-git` 실행 (`PROFILE.md`·`desk-roster.json`·채용한 에이전트·`kb/`·`ops/` 100% 보존, 실패 시 0.1초 롤백).
+   - **비강제 새 버전 알림 & 사용자 동의 게이트**: 명령 실행 출력(`stderr`)에 `[HUMAN_DESK_UPDATE_AVAILABLE]`가 뜨면 **절대 몰래 강제 업데이트하지 않는다.** 먼저 사용자가 시킨 원래 업무 답변을 마친 뒤 맨 끝에 *"💡 새 버전(`vX.Y.Z` — 변경 내용)이 나왔습니다. 내 서류(`ops/`)와 채용한 AI 직원은 100% 그대로 두고 지금 업데이트할까요?"*라고 한 줄로 물어본다. 사용자가 동의하면 `upgrade`(실패 시 `upgrade --from-git`)를 실행하고, 나중에 하겠다고 하면 `check-update --snooze`로 해당 버전 알림을 조용히 끈다.
+   - `"최신 버전으로 업데이트해줘"` → `upgrade`(또는 `upgrade --from-git`) 실행 (`PROFILE.md`·`desk-roster.json`·채용한 에이전트·`kb/`·`ops/` 100% 보존, 실패 시 0.1초 롤백).
    - `"가족/친구 줄 깨끗한 초기판 만들어줘"` → `export-clean --out ./exports/human-desk-clean.zip` 실행 (내 정보·토큰·캐시 `0바이트`).
