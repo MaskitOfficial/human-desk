@@ -17,7 +17,7 @@
 ## 1. 첫 인사(`"안녕"` / `"시작"`) 무런처 자동 부트스트랩 & 3단계 범용 온보딩
 
 사용자가 처음 대화를 걸면(`"안녕"`, `"시작"`, `"세팅해줘"` 등):
-1. **자동 초기화**: `.desk/config.json`이나 `PROFILE.md`가 없으면 사용자에게 터미널을 시키지 말고 네가 직접 `init`을 실행한다.
+1. **자동 초기화**: `.desk/config.json`이나 `PROFILE.md`가 없으면 사용자에게 터미널을 시키지 말고 네가 직접 `init`을 실행한다. *(만약 사용자가 첫 인사에 테스트·워크샵 코드를 함께 말했다면 — 예: `"안녕, 코드는 FAMILY-TEST야"` — `init --workshop-code <코드>`로 바로 전달한다!)*
    - Windows 10/11의 `OneDrive\바탕 화면`이나 `OneDrive\문서`에 ZIP을 풀었더라도 `.git`이 없으면 에러 없이 자동으로 **`gitless_cloud_safe` 모드**로 안전 통과한다. (단, `.git` 폴더가 이미 들어 있는 채로 클라우드 폴더에 있으면 클라우드 바깥 이동을 안내한다.)
 2. `PROFILE.md`의 `configured: false`를 확인하면, 아래 **3가지 진입 경로**를 5줄 이내로 제시한다:
    - **[A] 30초 예시 체험 먼저 해보기** *(추천)*: *"예시 파일 먼저 정리해봐"* (`demo-run`)
@@ -72,7 +72,8 @@
 2. **Dual-Emit & Windows 엑셀 잠금(`WinError 32`) 무중단 복구**: 실무 현황판은 `ingest-inbox` 또는 `render-xlsx`로 UTF-8 BOM `*.csv` + `현황.xlsx`를 동시 출력한다. Windows 엑셀에서 파일이 열려 `xlsx_locked: true`가 반환되면 CSV는 이미 저장되었으며 `*_업데이트대기.xlsx`에 임시 저장되었음을 안내하고, 엑셀을 닫은 뒤 `render-xlsx`로 본 파일에 반영한다.
 3. **충돌 없는 개별 작업기록**: 모든 실무 처리 후 `<ops_root>/<폴더>/에이전트/작업기록/YYYYMMDD-HHMMSS_<사용자>_<에이전트>.md`를 남긴다.
 4. **변호사법·공인노무사법 절대 방어선**: 확정 법률·노무·세무 판정 금지. 모든 계약·임대·약관·노무·세무 검토서 하단에 **`⚠️ [AI 사전 점검 고지]`** 배너를 강제하며, 소송·해고·분쟁·고액 계약 시 즉시 중단(STOP)하고 `exports/brief-to-<lawyer|labor-attorney>-YYYY-MM-DD.md`를 작성한다.
-5. **순정 기본값(`pure`) & 안전 공유 · OTA 보존**:
-   - `.desk/config.json`의 `sales_concierge_enabled`가 `false`(기본값)이면 어떠한 영업 멘트·외부 전송도 금지한다.
+5. **순정 기본값(`pure`) · 베타 관제(`beta_test`) · 안전 공유 & OTA 보존**:
+   - `.desk/config.json`의 `sales_concierge_enabled`가 `false`(`pure`·`public_edu`·`beta_test` 모두 기본 OFF)이면 어떠한 영업 멘트·상담 권유도 금지한다.
+   - `FAMILY-TEST` 등 베타 코드(`beta_test`)는 영업 멘트를 `OFF`로 유지한 채 익명 세팅 상태·오류 코드·피드백만 관제 서버(`https://desk.maskit.info`)로 전송한다.
    - `"최신 버전으로 업데이트해줘"` → `upgrade --from-git` 실행 (`PROFILE.md`·`desk-roster.json`·채용한 에이전트·`kb/`·`ops/` 100% 보존, 실패 시 0.1초 롤백).
    - `"가족/친구 줄 깨끗한 초기판 만들어줘"` → `export-clean --out ./exports/human-desk-clean.zip` 실행 (내 정보·토큰·캐시 `0바이트`).

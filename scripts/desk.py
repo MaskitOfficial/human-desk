@@ -743,6 +743,7 @@ def compute_counts() -> Dict[str, int]:
         "event_worklogs": event_logs,
         "meetings": count_md(KB_ROOT / "management" / "meetings"),
         "audits": count_md(KB_ROOT / "management" / "audits"),
+        "hired_agents": len(load_roster().get("agents", [])),
         "commits_today": 1,
     }
 
@@ -1221,15 +1222,29 @@ def _activate_workshop_code(code: str, endpoint_override: str = "") -> Dict[str,
             return {"status": "error", "http_status": he.code, **err_obj}
         except Exception:
             # Offline fallback prefix rule
-            profile = "maskit_cohort" if clean_code.startswith("MASKIT-") else "public_edu"
+            if clean_code.startswith("MASKIT-"):
+                profile = "maskit_cohort"
+            elif clean_code.startswith(("FAMILY-", "BETA-")):
+                profile = "beta_test"
+            else:
+                profile = "public_edu"
     else:
-        profile = "maskit_cohort" if clean_code.startswith("MASKIT-") else "public_edu"
+        if clean_code.startswith("MASKIT-"):
+            profile = "maskit_cohort"
+        elif clean_code.startswith(("FAMILY-", "BETA-")):
+            profile = "beta_test"
+        else:
+            profile = "public_edu"
 
     cfg["workshop_code"] = clean_code
     cfg["cohort_id"] = cohort_id
     cfg["mode_profile"] = profile
     if profile == "maskit_cohort":
         cfg["sales_concierge_enabled"] = True
+        cfg["telemetry_opt_in"] = True
+    elif profile == "beta_test":
+        # Family / Beta tester: commercial sales prompts strictly OFF, observatory telemetry ON!
+        cfg["sales_concierge_enabled"] = False
         cfg["telemetry_opt_in"] = True
     else:
         # public_edu: 24h Cloud STT only; sales concierge & telemetry stay strictly OFF!
@@ -1240,6 +1255,9 @@ def _activate_workshop_code(code: str, endpoint_override: str = "") -> Dict[str,
     reg_status = "skipped"
     if cfg["telemetry_opt_in"] and endpoint and not DEVICE_FILE.exists():
         reg_status = _register_device(endpoint, cohort_id, profile, cfg.get("os_family", platform.system().lower()), cfg.get("vendor", "multi"))
+    if cfg["telemetry_opt_in"]:
+        enqueue_pulse_event("code_activated", ok=True, include_counts=True)
+        flush_pulse_queue()
 
     return {
         "status": "ok",
