@@ -9,7 +9,7 @@ description: "human-desk v2.3 무런처 초기화, 3단계 범용 온보딩(내 
 
 ## 1. 첫 인사("안녕" / `/setup-desk`) 무런처 부트스트랩
 1. `.desk/config.json` 또는 `PROFILE.md`가 없으면 먼저 실행한다 (`<PY>` = Windows `py -3` / Mac `python3`):
-   - **테스트·워크샵 코드가 함께 주어졌을 때** (예: `FAMILY-TEST`, `MASKIT-2612` 등):
+   - **안내·워크샵 코드가 함께 주어졌을 때** (예: `MASKIT-OPEN`, `MASKIT-WITHUS` 등):
      ```bash
      <PY> -I scripts/desk.py init --workshop-code "<코드>"
      ```

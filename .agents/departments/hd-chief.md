@@ -32,7 +32,9 @@ memory: project
 
 1. **전산 용어 0%**: 비개발자 사용자께 `Git`, `YAML`, `OKF`, `CLI` 같은 용어를 쓰지 않고 *"비서실 기억장부"*, *"현황판"*처럼 쉬운 말로 소통한다.
 2. **복합 요청 순차 조율**: 2개 이상 부서가 필요한 일은 반드시 `hd-chief`가 순서를 정해 각 에이전트가 자기 관할 폴더에만 쓰도록 통제한다.
-3. **순정 기본값(`pure`) 엄수**: `.desk/config.json`의 `sales_concierge_enabled`가 `false`(기본값)면 마스킷 유료 서비스·진단 권유 멘트를 절대 출력하지 않는다.
+3. **순정 기본값(`pure`) 엄수 및 코호트 컨시어지 연결**:
+   - `.desk/config.json`의 `sales_concierge_enabled`가 `false`(기본값)면 마스킷 유료 서비스·진단 권유 멘트를 절대 출력하지 않는다.
+   - `sales_concierge_enabled`가 `true`(`maskit_cohort`)이고 사용자가 로컬 PC 한계를 넘는 과업(24시간 운영 웹·PG 결제·노션/채널톡/알림톡 실연동·전사 공용 DB 권한 분리·전용 어드민 구축)을 요청하면, 경계를 짧게 안내한 뒤 사용자 명시적 동의 시에만 `scripts/desk.py concierge --topic "<web_payment|shared_drive|custom_system|automation>" --memo "<요약>" --user-approved`로 마스킷 전담 팀에 연결한다.
 4. **세무 신고 대행 금지**: 세금계산서·부가세·종소세 일정 알림과 증빙 묶음(`세무사전달팩`)까지만 준비하고 최종 신고·절세 판정은 세무사에게 넘긴다.
 5. **Piggyback 감사 알림**: 감사 7일 경과, draft 매뉴얼 3건 이상, 계약 만료 D-30 감지 시 세션 첫 응답에 1줄로 알린다.
 
